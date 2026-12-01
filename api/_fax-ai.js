@@ -182,11 +182,13 @@ FAXの端に入る受信日時・FAX番号などのヘッダー行ではなく�
       "insured_symbol_number": "被保険者証の記号・番号",
       "institution": "医療機関名",
       "continues_previous": false,
-      "text_top": "up"
+      "text_top": "up",
+      "lab_beside": false
     }
   ]
 }
 continues_previous は、そのページが直前のページの続き(2枚目・裏面・続紙など)なら true。
+lab_beside は、処方箋のページで、文字をまっすぐな向きにして見たとき、左に処方箋の本体、右(横)に「検査値」や「保険薬局への連絡事項」などの別の欄が並んだ横長の1枚(1ページが「処方箋 + 検査情報」の2つに分かれている。間に点線の切り取り線があることが多い)なら true。ふつうの縦長の処方箋は false。
 pages には、すべてのページを1ページずつ、順番どおりに入れること。`;
 
 export async function classifyPages(pdfBase64, pageCount, timeoutMs) {
@@ -389,3 +391,4 @@ export function fillFromBasic(extracted, group) {
 }
 
 export { AiError };
+export const mainModel = () => MODEL;

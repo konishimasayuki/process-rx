@@ -9,6 +9,7 @@ import {
   rgb,
 } from "pdf-lib";
 import { applyAnnotations } from "./_annotate.js";
+import { planSplitParts } from "./_fax-split-plan.js";
 
 // A4横(pt)
 const SHEET_W = 841.89;
@@ -141,7 +142,7 @@ function drawInSlot(sheet, item, slotX, slotY, slotW, slotH, scale) {
   sheet.pushOperators(popGraphicsState());
 }
 
-const WIDE_RATIO = 1.15; // 横幅が高さのこの倍より大きい(横長の)ページは、左右に並べずA4横1枚で
+export const WIDE_RATIO = 1.15; // 横幅が高さのこの倍より大きい(横長の)ページは、左右に並べずA4横1枚で
 
 // 指定ページ(0始まりのindex配列)を、A4横の用紙に並べたPDFにする。
 // - 縦長のページは2ページずつ左右に並べる。1ページだけ余ったら左側(端)に寄せる
@@ -160,7 +161,8 @@ export async function buildTwoUpPdf(srcDoc, pageIndexes, options = {}) {
 
   const items = [];
   for (let k = 0; k < pageIndexes.length; k++) {
-    const crop = fit === "auto" ? crops[k] : null;
+    // 「ページ全体」のときは余白を切らない。ただし、処方箋と検査情報を切り分ける指定(force)は守る
+    const crop = fit === "auto" || crops[k]?.force ? crops[k] : null;
     items.push(await embedUpright(out, srcDoc.getPage(pageIndexes[k]), crop || null, turns[k] || 0));
   }
 
@@ -217,7 +219,7 @@ export async function buildPlainPdf(srcDoc, pageIndexes) {
 
 // 区分に応じて、保存するPDFを作る
 //   annotations: 処方箋に書き込む文字(薬変換表)。{ "ページ番号": [{ text, px, py, size_pt, line }] }
-export async function buildItemPdf(srcDoc, { kind, source_pages, crops, turns, layout, annotations, annotate_color }) {
+export async function buildItemPdf(srcDoc, { kind, source_pages, crops, turns, layout, annotations, annotate_color, splits, split_enabled }) {
   const indexes = source_pages.map((n) => n - 1);
   if (PLAIN_KINDS.includes(kind)) return buildPlainPdf(srcDoc, indexes);
   if (kind === "prescription" && annotations) {
@@ -228,6 +230,18 @@ export async function buildItemPdf(srcDoc, { kind, source_pages, crops, turns, l
       await applyAnnotations(srcDoc, mine, myTurns, annotate_color || "black");
       // pdf-lib の embedPage は、メモリ上で書き足した内容を拾わない。いったん保存して読み込み直すと、書き込みが反映される
       srcDoc = await PDFDocument.load(await srcDoc.save(), { ignoreEncryption: true });
+    }
+  }
+  // 「処方箋 + 検査情報」が横に並んだページは、左右に切って、処方箋どうしを1枚目に、検査情報を次の1枚にする
+  if (kind === "prescription" && split_enabled !== false) {
+    const parts = planSplitParts({ pageIndexes: indexes, sourcePages: source_pages, crops, turns, splits });
+    if (parts) {
+      return buildTwoUpPdf(srcDoc, parts.indexes, {
+        crops: parts.crops,
+        turns: parts.turns,
+        fit: layout?.fit === "full" ? "full" : "auto",
+        zoom: layout?.zoom || 1,
+      });
     }
   }
   const cropList = kind === "prescription" ? source_pages.map((n) => crops?.[String(n)] || null) : [];

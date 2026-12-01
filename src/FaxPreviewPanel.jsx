@@ -57,6 +57,53 @@ export default function FaxPreviewPanel({ item, onItemUpdated }) {
     }, 350);
   }
 
+  // 「処方箋 + 検査情報」が横に並んだページを、半分に切って印刷するか(切り分けの情報があるときだけ表示)
+  const hasSplit = kind === "prescription" && item.splits && Object.keys(item.splits).length > 0;
+  const splitOn = item.split_enabled !== false;
+  async function changeSplit(enabled) {
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/fax-layout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: item.id, split: enabled }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) setError(data.error || "作り直しに失敗しました");
+      else {
+        setVersion(data.item.pdf_updated_at);
+        onItemUpdated(data.item);
+      }
+    } catch {
+      setError("通信エラーが発生しました");
+    }
+    setBusy(false);
+  }
+
+  // 向きと切り分けを、もう一度自動で判定する(受信済みのFAXや、向きが直らなかったFAXに)
+  const [redetecting, setRedetecting] = useState(false);
+  async function redetect() {
+    setRedetecting(true);
+    setError("");
+    try {
+      const res = await fetch("/api/fax-redetect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: item.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) setError(data.error || "判定し直せませんでした");
+      else {
+        setVersion(data.item.pdf_updated_at);
+        onItemUpdated(data.item);
+      }
+    } catch {
+      setError("通信エラーが発生しました");
+    }
+    setRedetecting(false);
+  }
+
   const percent = Math.round(layout.zoom * 100);
   // ページを90度ずつ回す(元のページ番号ごと)
   const rotate = (page, delta) => {
@@ -103,10 +150,28 @@ export default function FaxPreviewPanel({ item, onItemUpdated }) {
         {busy && <div style={styles.busy}>作り直し中…</div>}
       </div>
 
+      {hasSplit && (
+        <label style={styles.splitBox}>
+          <input type="checkbox" checked={splitOn} disabled={busy} onChange={(e) => changeSplit(e.target.checked)} style={styles.splitCheck} />
+          <span>
+            <strong>処方箋と検査情報を、半分に分けて印刷する</strong>
+            <span style={styles.splitNote}>
+              1枚目に処方箋(2ページなら2つ)、次の1枚に検査情報をまとめます。検査情報は、同じ内容なら1つだけ印刷します。オフにすると、ページをそのまま印刷します。
+            </span>
+          </span>
+        </label>
+      )}
+
       {!canAdjust && (
         <p style={styles.plainNote}>
           {kind === "ad" ? "広告・宣伝" : "送付状など"}は、合体せず、元の1ページをそのまま、A4に1枚ずつ印刷します。
         </p>
+      )}
+
+      {kind === "prescription" && item.fax_id && (
+        <button type="button" style={styles.redetect} onClick={redetect} disabled={redetecting || busy}>
+          {redetecting ? "判定中…(20〜30秒)" : "🔄 向きと、処方箋・検査情報の分け方を、自動で判定し直す"}
+        </button>
       )}
 
       {canAdjust && (
@@ -179,6 +244,10 @@ const btn = {
 const seg = { flex: 1, padding: "0.5rem", border: "1px solid #ccc", background: "#fff", fontSize: "0.85rem", cursor: "pointer" };
 
 const styles = {
+  redetect: { padding: "0.55rem", borderRadius: "8px", border: "1px solid #0284c7", background: "#fff", color: "#0369a1", fontSize: "0.85rem", cursor: "pointer" },
+  splitBox: { display: "flex", gap: "0.6rem", alignItems: "flex-start", background: "#f0f9ff", border: "1px solid #bae6fd", borderRadius: "8px", padding: "0.55rem 0.7rem", fontSize: "0.88rem", cursor: "pointer" },
+  splitCheck: { width: "1.2rem", height: "1.2rem", marginTop: "0.1rem" },
+  splitNote: { display: "block", fontSize: "0.74rem", color: "#555", marginTop: "0.15rem", lineHeight: 1.6, fontWeight: 400 },
   plainNote: { margin: 0, fontSize: "0.78rem", color: "#555", background: "#f8fafc", borderRadius: "8px", padding: "0.5rem 0.7rem", lineHeight: 1.6 },
   wrap: { display: "flex", flexDirection: "column", gap: "0.5rem" },
   toolbar: { display: "flex", alignItems: "center", gap: "0.4rem" },

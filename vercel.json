@@ -33,6 +33,10 @@
     "api/fax-annotate.js": {
       "maxDuration": 60,
       "includeFiles": "node_modules/@napi-rs/**"
+    },
+    "api/fax-redetect.js": {
+      "maxDuration": 60,
+      "includeFiles": "node_modules/@napi-rs/**"
     }
   },
   "crons": [

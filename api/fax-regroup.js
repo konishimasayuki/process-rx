@@ -67,6 +67,7 @@ export default async function handler(req, res) {
   // 薬変換表の追記は、ページごとに持っているので、まとめ直しても、そのページの追記は引き継ぐ
   const allAnnotations = Object.assign({}, ...items.map((it) => it.annotations || {}));
   const allRxLines = Object.assign({}, ...items.map((it) => it.rx_lines || {}));
+  const allSplits = Object.assign({}, ...items.map((it) => it.splits || {}));
 
   const plan = groups.map((g) => {
     const pages = g.map(Number);
@@ -135,6 +136,7 @@ export default async function handler(req, res) {
     const annotations = p.kind === "prescription" ? pick(allAnnotations, p.pages) : {};
     const rxLines = p.kind === "prescription" ? pick(allRxLines, p.pages) : {};
     const annotate = p.base.annotate; // 「追記しない」にしていたら、そのまま
+    const splits = p.kind === "prescription" ? pick(allSplits, p.pages) : {};
     const bytes = await buildItemPdf(srcDoc, {
       kind: p.kind,
       source_pages: p.pages,
@@ -143,6 +145,8 @@ export default async function handler(req, res) {
       layout,
       annotations: annotate === false ? undefined : annotations,
       annotate_color: p.base.annot_color,
+      splits,
+      split_enabled: p.base.split_enabled,
     });
     const pdfBase64 = Buffer.from(bytes).toString("base64");
     const hasPdf = pdfBase64.length <= MAX_STORED_PDF_BASE64;
@@ -175,6 +179,8 @@ export default async function handler(req, res) {
       annotations: Object.keys(annotations).length ? annotations : undefined,
       annotate: p.kind === "prescription" ? annotate : undefined,
       annot_color: p.base.annot_color,
+      splits: Object.keys(splits).length ? splits : undefined,
+      split_enabled: Object.keys(splits).length ? p.base.split_enabled ?? true : undefined,
       // まとめ直したものは未印刷に戻す(必要なら画面から印刷)。読み直しだけのときは、印刷の記録をそのまま残す
       printed_at: p.reread ? p.base.printed_at ?? null : null,
       auto_printed_at: p.reread ? p.base.auto_printed_at : undefined,

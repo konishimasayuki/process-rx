@@ -24,20 +24,20 @@ const SYSTEM = `あなたは、FAXで届いた書類の向きを判定する担�
 {"pages":[{"page":1,"best":"A","readable":true}]}`;
 
 // ページを4つの向きで画像にする
-async function thumbnails(doc, pageNumber) {
+async function thumbnails(doc, pageNumber, width) {
   const images = [];
   for (const rot of ROTATIONS) {
-    const { canvas } = await renderPage(doc, pageNumber, THUMB_WIDTH, rot);
+    const { canvas } = await renderPage(doc, pageNumber, width, rot);
     images.push(canvas.toBuffer("image/png").toString("base64"));
   }
   return images;
 }
 
-async function askForPages(doc, pageNumbers, timeoutMs) {
+async function askForPages(doc, pageNumbers, timeoutMs, { width, model }) {
   const content = [];
   for (const n of pageNumbers) {
     content.push({ type: "text", text: `ページ${n}:` });
-    const images = await thumbnails(doc, n);
+    const images = await thumbnails(doc, n, width);
     images.forEach((data, i) => {
       content.push({ type: "text", text: LABELS[i] });
       content.push({ type: "image", source: { type: "base64", media_type: "image/png", data } });
@@ -50,23 +50,27 @@ async function askForPages(doc, pageNumbers, timeoutMs) {
     content,
     maxTokens: 3_000 + pageNumbers.length * 100, // 考える分も含めた上限(使った分しか料金はかからない)
     timeoutMs,
-    model: ORIENT_MODEL,
+    model,
   });
   return Array.isArray(result.pages) ? result.pages : [];
 }
 
 // 戻り値: { 1: 0, 2: 270, ... }(まっすぐにするために時計回りに回す角度。判定できなかったページは入らない)
 // 失敗したら例外を投げず、判定できた分だけ(または空)を返す。呼び出し側が、ページ分けの読み取りの答えで補う
-export async function detectOrientations(pdfBuffer, pageCount, timeoutMs = 30_000) {
+//   opts.pages   : 判定するページ(省略すると全ページ)
+//   opts.strong  : true なら、ふだんの大きなモデルで、大きな画像で判定する(食い違ったページの二重確認用)
+export async function detectOrientations(pdfBuffer, pageCount, timeoutMs = 30_000, opts = {}) {
   const turns = {};
+  const width = opts.strong ? 720 : THUMB_WIDTH;
+  const model = opts.strong ? undefined : ORIENT_MODEL; // undefined = ふだんのモデル
   let doc;
   try {
     doc = await openPdf(pdfBuffer);
-    const pages = Array.from({ length: Math.min(pageCount, MAX_PAGES) }, (_, i) => i + 1);
+    const pages = (opts.pages || Array.from({ length: pageCount }, (_, i) => i + 1)).filter((n) => n >= 1 && n <= pageCount).slice(0, MAX_PAGES);
     const chunks = [];
     for (let i = 0; i < pages.length; i += PAGES_PER_CALL) chunks.push(pages.slice(i, i + PAGES_PER_CALL));
     const answers = await Promise.all(
-      chunks.map((chunk) => askForPages(doc, chunk, timeoutMs).catch((err) => {
+      chunks.map((chunk) => askForPages(doc, chunk, timeoutMs, { width, model }).catch((err) => {
         console.error("orient failed:", chunk, err?.kind, String(err));
         return [];
       }))

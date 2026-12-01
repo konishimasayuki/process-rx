@@ -1,7 +1,7 @@
 import { Redis } from "@upstash/redis";
 import { PDFDocument } from "pdf-lib";
 import crypto from "crypto";
-import { PLAIN_KINDS, buildItemPdf, countSheets, normalizeGroups } from "./_pdf-utils.js";
+import { PLAIN_KINDS, WIDE_RATIO, buildItemPdf, countSheets, normalizeGroups } from "./_pdf-utils.js";
 import { analyzePages } from "./_pdf-render.js";
 import { SAFETY_TTL_SECONDS as PDF_TTL_SECONDS, jstDate, pickSender, rxDetailsEnabled } from "./_fax-utils.js";
 import {
@@ -12,10 +12,14 @@ import {
   fillFromBasic,
   groupPages,
   isRetryable,
+  turnFromTextTop,
 } from "./_fax-ai.js";
 import { recordAiStatus } from "./_ai-status.js";
 import { saveSummary, summaryOf } from "./_fax-store.js";
 import { detectOrientations } from "./_fax-orient.js";
+import { analyzeSplit } from "./_fax-split.js";
+import { isWideAfterTurn } from "./_fax-split-plan.js";
+import { openPdf } from "./_pdf-render.js";
 import { pickPages, prepareAnnotations } from "./_rx-flow.js";
 import { notifyFax } from "./_push.js";
 
@@ -141,6 +145,18 @@ export default async function handler(req, res) {
     await recordAiStatus(redis, null);
     rawSender = classified.sender;
 
+    // 向きの二重確認: 専用の判定と、ページ分けの読み取りの答え(文字の上側)が食い違うページは、
+    // ふだんの大きなモデルで、大きな画像で、もう一度見分ける(片方が間違っていても、直せるように)
+    const disagree = classified.pages
+      .filter((p) => Number.isInteger(Number(p.page)) && p.text_top && orientTurns[Number(p.page)] !== undefined)
+      .filter((p) => orientTurns[Number(p.page)] !== turnFromTextTop(p.text_top))
+      .map((p) => Number(p.page));
+    if (disagree.length && remaining() > 20_000) {
+      const second = await detectOrientations(pdfBuffer, pageCount, Math.min(25_000, remaining() - 8_000), { pages: disagree, strong: true });
+      Object.assign(orientTurns, second);
+      timings.orient_recheck = disagree.length;
+    }
+
     // 2) 同じ人のページをまとめ、患者さんごとに処方内容まで詳しく読む(同時に進める)
     const grouped = groupPages(classified.pages, pageCount, orientTurns);
     await Promise.all(
@@ -189,6 +205,32 @@ export default async function handler(req, res) {
   const sender = pickSender(rawSender, groups);
   const dateKey = `fax:date:${jstDate()}`;
 
+  // 「処方箋 + 検査情報」が横に並んだページ(まっすぐにすると横長)は、左右に切る位置を求める
+  const splitsAll = {};
+  try {
+    const candidates = (classified.error ? [] : classified.pages)
+      .filter((p) => p.lab_beside === true && Number.isInteger(Number(p.page)))
+      .map((p) => Number(p.page))
+      .filter((n) => groups.some((g) => g.kind === "prescription" && g.pages.includes(n)))
+      .filter((n) => {
+        const page = srcDoc.getPage(n - 1);
+        const rotate = (((page.getRotation().angle % 360) + 360) % 360);
+        const box = page.getCropBox();
+        return isWideAfterTurn(box.width, box.height, rotate, turns[String(n)] || 0, WIDE_RATIO);
+      });
+    if (candidates.length) {
+      const doc = await openPdf(pdfBuffer);
+      try {
+        for (const n of candidates) splitsAll[String(n)] = await analyzeSplit(doc, n, turns[String(n)] || 0);
+      } finally {
+        await doc.destroy().catch(() => {});
+      }
+      timings.split_pages = candidates.length;
+    }
+  } catch (err) {
+    console.error("split analyze failed:", err);
+  }
+
   // 薬変換表の追記: 変換表があり、追記がオンのときだけ、処方箋の薬の行を読み取って、書き込む文字を決める
   // (変換表が空なら、AIは呼ばない。失敗しても、追記なしで取り込む)
   let rx = null;
@@ -215,6 +257,7 @@ export default async function handler(req, res) {
     const layout = { fit: "auto", zoom: 1 };
     const groupCrops = Object.fromEntries(g.pages.filter((n) => crops[String(n)]).map((n) => [String(n), crops[String(n)]]));
     const groupTurns = Object.fromEntries(g.pages.filter((n) => turns[String(n)]).map((n) => [String(n), turns[String(n)]]));
+    const groupSplits = g.kind === "prescription" ? pickPages(splitsAll, g.pages) : {};
     const isRx = g.kind === "prescription" && !!rx;
     const groupAnnotations = isRx ? pickPages(rx.annotations, g.pages) : {};
     const groupRxLines = isRx ? pickPages(rx.rx_lines, g.pages) : {};
@@ -227,6 +270,7 @@ export default async function handler(req, res) {
       layout,
       annotations: groupAnnotations,
       annotate_color: rx?.settings.color,
+      splits: groupSplits,
     });
     const mergedBase64 = Buffer.from(mergedBytes).toString("base64");
     const hasPdf = mergedBase64.length <= MAX_STORED_PDF_BASE64;
@@ -268,6 +312,8 @@ export default async function handler(req, res) {
       layout,
       has_pdf: hasPdf,
       plain_pdf: PLAIN_KINDS.includes(g.kind) ? true : undefined, // 合体せず、元のまま作った印
+      splits: Object.keys(groupSplits).length ? groupSplits : undefined, // 処方箋と検査情報を切る位置(ページごと)
+      split_enabled: Object.keys(groupSplits).length ? true : undefined,
       extracted: g.extracted,
       // 薬変換表の追記(あれば)
       rx_lines: isRx && Object.keys(groupRxLines).length ? groupRxLines : undefined,
