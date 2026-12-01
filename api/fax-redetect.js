@@ -54,7 +54,8 @@ export default async function handler(req, res) {
       const rotate = ((page.getRotation().angle % 360) + 360) % 360;
       const box = page.getCropBox();
       if (isWideAfterTurn(box.width, box.height, rotate, turns[String(n)] || 0, WIDE_RATIO)) {
-        splits[String(n)] = await analyzeSplit(doc, n, turns[String(n)] || 0);
+        const sp = await analyzeSplit(doc, n, turns[String(n)] || 0);
+        if (sp) splits[String(n)] = sp; // 安全に切れないページは、切らない
       }
     }
   } finally {
@@ -64,6 +65,7 @@ export default async function handler(req, res) {
   record.turns = turns;
   record.splits = Object.keys(splits).length ? splits : undefined;
   record.split_enabled = Object.keys(splits).length ? true : undefined;
+  record.split_shift = undefined; // 判定し直したので、手動のずれは消す
   record.pdf_updated_at = new Date().toISOString();
 
   let rebuilt = false;

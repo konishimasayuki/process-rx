@@ -221,7 +221,10 @@ export default async function handler(req, res) {
     if (candidates.length) {
       const doc = await openPdf(pdfBuffer);
       try {
-        for (const n of candidates) splitsAll[String(n)] = await analyzeSplit(doc, n, turns[String(n)] || 0);
+        for (const n of candidates) {
+          const sp = await analyzeSplit(doc, n, turns[String(n)] || 0);
+          if (sp) splitsAll[String(n)] = sp; // 安全に切れないページは、切らない(今までどおりページ全体)
+        }
       } finally {
         await doc.destroy().catch(() => {});
       }

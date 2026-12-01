@@ -147,6 +147,7 @@ export default async function handler(req, res) {
       annotate_color: p.base.annot_color,
       splits,
       split_enabled: p.base.split_enabled,
+      split_shift: p.base.split_shift,
     });
     const pdfBase64 = Buffer.from(bytes).toString("base64");
     const hasPdf = pdfBase64.length <= MAX_STORED_PDF_BASE64;
@@ -181,6 +182,7 @@ export default async function handler(req, res) {
       annot_color: p.base.annot_color,
       splits: Object.keys(splits).length ? splits : undefined,
       split_enabled: Object.keys(splits).length ? p.base.split_enabled ?? true : undefined,
+      split_shift: Object.keys(splits).length ? p.base.split_shift : undefined,
       // まとめ直したものは未印刷に戻す(必要なら画面から印刷)。読み直しだけのときは、印刷の記録をそのまま残す
       printed_at: p.reread ? p.base.printed_at ?? null : null,
       auto_printed_at: p.reread ? p.base.auto_printed_at : undefined,

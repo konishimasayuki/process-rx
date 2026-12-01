@@ -25,6 +25,7 @@ export async function rebuildItemPdf(record) {
     // 「処方箋 + 検査情報」の切り分け
     splits: record.splits,
     split_enabled: record.split_enabled,
+    split_shift: record.split_shift,
   });
   await redis.set(`fax:pdf:${record.id}`, Buffer.from(bytes).toString("base64"), { ex: TTL });
   record.sheet_count = await countSheets(bytes); // 向きを変えると横長になり、枚数が変わることがある
@@ -43,7 +44,7 @@ export default async function handler(req, res) {
     return;
   }
 
-  const { id, fit, zoom, turns, split } = req.body || {};
+  const { id, fit, zoom, turns, split, split_shift: splitShift } = req.body || {};
   if (!id || !ID_RE.test(id)) return res.status(400).json({ error: "idが不正です" });
 
   const raw = await redis.get(`fax:item:${id}`);
@@ -67,6 +68,11 @@ export default async function handler(req, res) {
   }
   // 処方箋と検査情報を分けて印刷する(オン/オフ)
   if (typeof split === "boolean" && record.splits) record.split_enabled = split;
+  // 切る位置を左右に動かす(自動の判定が外れたときの手直し)。-10%〜+10%
+  if (splitShift !== undefined && record.splits) {
+    const v = Math.max(-0.1, Math.min(0.1, Math.round((Number(splitShift) || 0) * 1000) / 1000));
+    record.split_shift = v || undefined;
+  }
   record.pdf_updated_at = new Date().toISOString();
 
   let rebuilt = false;

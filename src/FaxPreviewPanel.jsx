@@ -60,14 +60,15 @@ export default function FaxPreviewPanel({ item, onItemUpdated }) {
   // 「処方箋 + 検査情報」が横に並んだページを、半分に切って印刷するか(切り分けの情報があるときだけ表示)
   const hasSplit = kind === "prescription" && item.splits && Object.keys(item.splits).length > 0;
   const splitOn = item.split_enabled !== false;
-  async function changeSplit(enabled) {
+  // 切り分けの設定(分ける/分けない・切る位置)を変えて、PDFを作り直す
+  async function changeSplitSettings(body) {
     setBusy(true);
     setError("");
     try {
       const res = await fetch("/api/fax-layout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: item.id, split: enabled }),
+        body: JSON.stringify({ id: item.id, ...body }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) setError(data.error || "作り直しに失敗しました");
@@ -80,6 +81,11 @@ export default function FaxPreviewPanel({ item, onItemUpdated }) {
     }
     setBusy(false);
   }
+  const changeSplit = (enabled) => changeSplitSettings({ split: enabled });
+  // 切る位置を、左右に少し動かす(1回0.5%)。自動の判定が外れたときの手直し
+  const shift = item.split_shift || 0;
+  const moveCut = (delta) => changeSplitSettings({ split_shift: Math.round((shift + delta) * 1000) / 1000 });
+  const shiftLabel = shift === 0 ? "自動" : `${shift > 0 ? "右へ" : "左へ"} ${Math.abs(shift * 100).toFixed(1)}%`;
 
   // 向きと切り分けを、もう一度自動で判定する(受信済みのFAXや、向きが直らなかったFAXに)
   const [redetecting, setRedetecting] = useState(false);
@@ -160,6 +166,25 @@ export default function FaxPreviewPanel({ item, onItemUpdated }) {
             </span>
           </span>
         </label>
+      )}
+
+      {hasSplit && splitOn && (
+        <div style={styles.cutBox}>
+          <span style={styles.toolLabel}>切る位置</span>
+          <button type="button" style={styles.toolButton} aria-label="切る位置を左へ" disabled={busy || shift <= -0.1} onClick={() => moveCut(-0.005)}>
+            ◀
+          </button>
+          <span style={styles.cutValue}>{shiftLabel}</span>
+          <button type="button" style={styles.toolButton} aria-label="切る位置を右へ" disabled={busy || shift >= 0.1} onClick={() => moveCut(0.005)}>
+            ▶
+          </button>
+          {shift !== 0 && (
+            <button type="button" style={styles.textButton} disabled={busy} onClick={() => changeSplitSettings({ split_shift: 0 })}>
+              自動に戻す
+            </button>
+          )}
+          <span style={styles.cutNote}>処方箋に検査情報の文字が入ったら ◀、処方箋の右端が欠けたら ▶</span>
+        </div>
       )}
 
       {!canAdjust && (
@@ -244,6 +269,9 @@ const btn = {
 const seg = { flex: 1, padding: "0.5rem", border: "1px solid #ccc", background: "#fff", fontSize: "0.85rem", cursor: "pointer" };
 
 const styles = {
+  cutBox: { display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap", background: "#f0f9ff", borderRadius: "8px", padding: "0.45rem 0.7rem" },
+  cutValue: { minWidth: "5.5rem", textAlign: "center", fontSize: "0.9rem", fontWeight: 700 },
+  cutNote: { flexBasis: "100%", fontSize: "0.72rem", color: "#666", lineHeight: 1.5 },
   redetect: { padding: "0.55rem", borderRadius: "8px", border: "1px solid #0284c7", background: "#fff", color: "#0369a1", fontSize: "0.85rem", cursor: "pointer" },
   splitBox: { display: "flex", gap: "0.6rem", alignItems: "flex-start", background: "#f0f9ff", border: "1px solid #bae6fd", borderRadius: "8px", padding: "0.55rem 0.7rem", fontSize: "0.88rem", cursor: "pointer" },
   splitCheck: { width: "1.2rem", height: "1.2rem", marginTop: "0.1rem" },

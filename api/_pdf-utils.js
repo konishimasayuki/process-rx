@@ -219,7 +219,7 @@ export async function buildPlainPdf(srcDoc, pageIndexes) {
 
 // 区分に応じて、保存するPDFを作る
 //   annotations: 処方箋に書き込む文字(薬変換表)。{ "ページ番号": [{ text, px, py, size_pt, line }] }
-export async function buildItemPdf(srcDoc, { kind, source_pages, crops, turns, layout, annotations, annotate_color, splits, split_enabled }) {
+export async function buildItemPdf(srcDoc, { kind, source_pages, crops, turns, layout, annotations, annotate_color, splits, split_enabled, split_shift }) {
   const indexes = source_pages.map((n) => n - 1);
   if (PLAIN_KINDS.includes(kind)) return buildPlainPdf(srcDoc, indexes);
   if (kind === "prescription" && annotations) {
@@ -234,7 +234,7 @@ export async function buildItemPdf(srcDoc, { kind, source_pages, crops, turns, l
   }
   // 「処方箋 + 検査情報」が横に並んだページは、左右に切って、処方箋どうしを1枚目に、検査情報を次の1枚にする
   if (kind === "prescription" && split_enabled !== false) {
-    const parts = planSplitParts({ pageIndexes: indexes, sourcePages: source_pages, crops, turns, splits });
+    const parts = planSplitParts({ pageIndexes: indexes, sourcePages: source_pages, crops, turns, splits, shift: split_shift });
     if (parts) {
       return buildTwoUpPdf(srcDoc, parts.indexes, {
         crops: parts.crops,

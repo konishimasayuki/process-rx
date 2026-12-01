@@ -72,7 +72,8 @@ export const sameLab = (sigA, sigB) => labSimilarity(sigA, sigB) >= SAME_LAB_COR
 //   1枚目以降: 各ページの処方箋(左側) → そのあとに、検査情報(右側)。同じ内容の検査情報は、最初の1つだけ
 //   戻り値: { indexes, crops, turns } か、分けるページが無いとき null
 //     crops の force: 画面の「ページ全体」にしていても、切る位置の指定は守る
-export function planSplitParts({ pageIndexes, sourcePages, crops, turns, splits }) {
+//   shift: 画面で、切る位置を左右に動かした量(0〜1の割合。右が+)
+export function planSplitParts({ pageIndexes, sourcePages, crops, turns, splits, shift = 0 }) {
   if (!splits || !sourcePages.some((n) => splits[String(n)])) return null;
   const rx = [];
   const lab = [];
@@ -86,8 +87,9 @@ export function planSplitParts({ pageIndexes, sourcePages, crops, turns, splits 
       return;
     }
     const m = sp.m || 0; // 切る位置の左右で捨てる幅(点線・空白)
-    const leftBase = uprightRectToBase({ x0: 0, y0: 0, x1: Math.max(0.05, sp.x - m), y1: 1 }, turn);
-    const rightBase = uprightRectToBase({ x0: Math.min(0.95, sp.x + m), y0: 0, x1: 1, y1: 1 }, turn);
+    const x = Math.min(0.9, Math.max(0.1, sp.x + (Number(shift) || 0)));
+    const leftBase = uprightRectToBase({ x0: 0, y0: 0, x1: Math.max(0.05, x - m), y1: 1 }, turn);
+    const rightBase = uprightRectToBase({ x0: Math.min(0.95, x + m), y0: 0, x1: 1, y1: 1 }, turn);
     rx.push({ index: pageIndexes[k], crop: { ...intersectRects(leftBase, ink), force: true }, turn });
     if (!keptSigs.some((s) => sameLab(s, sp.sig))) {
       keptSigs.push(sp.sig);
