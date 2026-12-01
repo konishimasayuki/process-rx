@@ -574,7 +574,7 @@ export default function FaxQueue({ canManage = false }) {
                       </>
                     ) : (
                       <span style={styles.other}>
-                        {kindOf(item) === "ad" ? "広告・宣伝(合体なし)" : "送付状など"}
+                        {kindOf(item) === "ad" ? "広告・宣伝(合体なし)" : "送付状など(元のまま)"}
                       </span>
                     )}
                   </span>
@@ -676,7 +676,7 @@ export default function FaxQueue({ canManage = false }) {
                 {Object.entries(KIND_LABELS).map(([k, v]) => (
                   <option key={k} value={k}>
                     {v}
-                    {k === "ad" ? "(自動印刷しない・合体しない)" : ""}
+                    {k === "ad" ? "(自動印刷しない・合体しない)" : k === "cover" ? "(合体しない・A4に1枚ずつ)" : ""}
                   </option>
                 ))}
               </select>

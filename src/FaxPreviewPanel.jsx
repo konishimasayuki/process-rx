@@ -5,7 +5,7 @@ const clampZoom = (z) => Math.round(Math.min(2, Math.max(0.5, z)) * 100) / 100;
 // 合体したPDFのプレビュー。見る大きさ(拡大表示)と、印刷の大きさ(自動フィット/全体・拡大率)を変えられる
 export default function FaxPreviewPanel({ item, onItemUpdated }) {
   const kind = item.kind || (item.is_prescription ? "prescription" : "cover");
-  const canAdjust = kind !== "ad"; // 広告は合体せず元のまま
+  const canAdjust = kind === "prescription"; // 処方箋だけ、合体して大きさを調整する。送付状・広告は、合体せず元のまま
   const sheets = Math.min(item.sheet_count || 1, 6);
 
   const [viewZoom, setViewZoom] = useState(1); // 画面で見る拡大(1=幅いっぱい)
@@ -103,6 +103,12 @@ export default function FaxPreviewPanel({ item, onItemUpdated }) {
         {busy && <div style={styles.busy}>作り直し中…</div>}
       </div>
 
+      {!canAdjust && (
+        <p style={styles.plainNote}>
+          {kind === "ad" ? "広告・宣伝" : "送付状など"}は、合体せず、元の1ページをそのまま、A4に1枚ずつ印刷します。
+        </p>
+      )}
+
       {canAdjust && (
         <div style={styles.layoutBox}>
           <div style={styles.layoutTitle}>印刷の大きさ(印刷にも反映されます)</div>
@@ -173,6 +179,7 @@ const btn = {
 const seg = { flex: 1, padding: "0.5rem", border: "1px solid #ccc", background: "#fff", fontSize: "0.85rem", cursor: "pointer" };
 
 const styles = {
+  plainNote: { margin: 0, fontSize: "0.78rem", color: "#555", background: "#f8fafc", borderRadius: "8px", padding: "0.5rem 0.7rem", lineHeight: 1.6 },
   wrap: { display: "flex", flexDirection: "column", gap: "0.5rem" },
   toolbar: { display: "flex", alignItems: "center", gap: "0.4rem" },
   toolLabel: { fontSize: "0.78rem", color: "#555", minWidth: "4.5rem" },

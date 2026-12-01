@@ -1,7 +1,7 @@
 import { Redis } from "@upstash/redis";
 import { PDFDocument } from "pdf-lib";
 import crypto from "crypto";
-import { buildItemPdf, countSheets, normalizeGroups } from "./_pdf-utils.js";
+import { PLAIN_KINDS, buildItemPdf, countSheets, normalizeGroups } from "./_pdf-utils.js";
 import { analyzePages } from "./_pdf-render.js";
 import { SAFETY_TTL_SECONDS as PDF_TTL_SECONDS, jstDate, pickSender, rxDetailsEnabled } from "./_fax-utils.js";
 import {
@@ -267,6 +267,7 @@ export default async function handler(req, res) {
       turns: groupTurns,
       layout,
       has_pdf: hasPdf,
+      plain_pdf: PLAIN_KINDS.includes(g.kind) ? true : undefined, // 合体せず、元のまま作った印
       extracted: g.extracted,
       // 薬変換表の追記(あれば)
       rx_lines: isRx && Object.keys(groupRxLines).length ? groupRxLines : undefined,

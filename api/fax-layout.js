@@ -1,7 +1,7 @@
 import { Redis } from "@upstash/redis";
 import { PDFDocument } from "pdf-lib";
 import { getSession } from "./_session.js";
-import { buildItemPdf, countSheets, normalizeTurn } from "./_pdf-utils.js";
+import { PLAIN_KINDS, buildItemPdf, countSheets, normalizeTurn } from "./_pdf-utils.js";
 import { SAFETY_TTL_SECONDS as TTL } from "./_fax-utils.js";
 
 const redis = Redis.fromEnv();
@@ -11,8 +11,10 @@ export async function rebuildItemPdf(record) {
   const src = record.fax_id ? await redis.get(`fax:src:${record.fax_id}`) : null;
   if (!src) return false;
   const srcDoc = await PDFDocument.load(Buffer.from(String(src), "base64"), { ignoreEncryption: true });
+  const kind = record.kind || (record.is_prescription ? "prescription" : "cover");
+  record.plain_pdf = PLAIN_KINDS.includes(kind) ? true : undefined; // 合体せず、元のまま作った印
   const bytes = await buildItemPdf(srcDoc, {
-    kind: record.kind || (record.is_prescription ? "prescription" : "cover"),
+    kind,
     source_pages: record.source_pages,
     crops: record.crops || {},
     turns: record.turns || {},

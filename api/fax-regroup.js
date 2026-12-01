@@ -1,7 +1,7 @@
 import { Redis } from "@upstash/redis";
 import { PDFDocument } from "pdf-lib";
 import { getSession } from "./_session.js";
-import { buildItemPdf, countSheets } from "./_pdf-utils.js";
+import { PLAIN_KINDS, buildItemPdf, countSheets } from "./_pdf-utils.js";
 import { extractGroup, fillFromBasic } from "./_fax-ai.js";
 import { detectOrientations } from "./_fax-orient.js";
 import { recordAiStatus } from "./_ai-status.js";
@@ -169,6 +169,7 @@ export default async function handler(req, res) {
       turns,
       layout,
       has_pdf: hasPdf,
+      plain_pdf: PLAIN_KINDS.includes(p.kind) ? true : undefined,
       extracted,
       rx_lines: Object.keys(rxLines).length ? rxLines : undefined,
       annotations: Object.keys(annotations).length ? annotations : undefined,

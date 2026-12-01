@@ -18,6 +18,8 @@ const GAP = 10;
 const MAX_SCALE = 1.6; // 拡大しすぎない(FAXの画像は元が粗いため)
 
 export const KINDS = ["prescription", "cover", "ad"];
+// 合体せず、元の1ページをそのままA4に1枚で印刷する区分(送付状・居宅サービス計画書などと、広告)
+export const PLAIN_KINDS = ["cover", "ad"];
 
 // Claudeが返したグループ分けを検証・補正する。
 // - 範囲外/重複したページ番号は捨てる
@@ -217,7 +219,7 @@ export async function buildPlainPdf(srcDoc, pageIndexes) {
 //   annotations: 処方箋に書き込む文字(薬変換表)。{ "ページ番号": [{ text, px, py, size_pt, line }] }
 export async function buildItemPdf(srcDoc, { kind, source_pages, crops, turns, layout, annotations, annotate_color }) {
   const indexes = source_pages.map((n) => n - 1);
-  if (kind === "ad") return buildPlainPdf(srcDoc, indexes);
+  if (PLAIN_KINDS.includes(kind)) return buildPlainPdf(srcDoc, indexes);
   if (kind === "prescription" && annotations) {
     // このグループのページにだけ、文字を書き込む(同じページへ2回書かないよう、1グループにつき1回)
     const mine = Object.fromEntries(source_pages.filter((n) => annotations[String(n)]?.length).map((n) => [String(n), annotations[String(n)]]));
@@ -238,7 +240,7 @@ export async function buildItemPdf(srcDoc, { kind, source_pages, crops, turns, l
 }
 
 export function sheetCount(kind, pageTotal) {
-  return kind === "ad" ? pageTotal : Math.ceil(pageTotal / 2);
+  return PLAIN_KINDS.includes(kind) ? pageTotal : Math.ceil(pageTotal / 2);
 }
 
 // できあがったPDFの用紙の枚数(横長のページがあると、ページ数÷2 にならないため)

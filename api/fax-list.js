@@ -2,6 +2,7 @@ import { Redis } from "@upstash/redis";
 import { hasValidSession } from "./_require-session.js";
 import { RETENTION_DAYS, jstDate, shiftDate, normalizeText, rxDetailsEnabled } from "./_fax-utils.js";
 import { getAiStatus } from "./_ai-status.js";
+import { migratePlainCovers } from "./_fax-migrate.js";
 
 const redis = Redis.fromEnv();
 const SEARCH_DAYS = RETENTION_DAYS + 1; // 残している日数(今日+過去3日)
@@ -51,10 +52,14 @@ export default async function handler(req, res) {
       [it.extracted?.patient_name, it.extracted?.patient_kana, it.sender, it.extracted?.issuing_institution]
         .some((v) => v && normalizeText(v).includes(needle))
     );
-    res.status(200).json({ items: sortItems(items), counts, today, ai: await getAiStatus(redis), features: { rx_details: rxDetailsEnabled() } });
+    const list = sortItems(items);
+    await migratePlainCovers(redis, list).catch((err) => console.error("migrate failed:", err));
+    res.status(200).json({ items: list, counts, today, ai: await getAiStatus(redis), features: { rx_details: rxDetailsEnabled() } });
     return;
   }
 
   const target = /^\d{4}-\d{2}-\d{2}$/.test(date || "") ? date : today;
-  res.status(200).json({ items: sortItems(await itemsForDates([target])), counts, today, date: target, ai: await getAiStatus(redis), features: { rx_details: rxDetailsEnabled() } });
+  const list = sortItems(await itemsForDates([target]));
+  await migratePlainCovers(redis, list).catch((err) => console.error("migrate failed:", err));
+  res.status(200).json({ items: list, counts, today, date: target, ai: await getAiStatus(redis), features: { rx_details: rxDetailsEnabled() } });
 }
