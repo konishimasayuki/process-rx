@@ -26,7 +26,6 @@ function clean(body) {
     value: {
       before,
       after,
-      match: body.match === "contains" ? "contains" : body.match === "strict" ? "strict" : "exact",
       note: String(body.note ?? "").trim().slice(0, 200),
     },
   };
@@ -36,10 +35,10 @@ const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slic
 
 // 薬変換表(変換前の薬名 → 処方箋に追記する文字)。ログインしていれば誰でも追加・修正できる
 //   GET                                  … 一覧と設定
-//   POST { before, after, match?, note? } … 追加
+//   POST { before, after, note? } … 追加
 //   POST { action:"import", text }        … まとめて追加(1行に「変換前 → 変換後」)
 //   POST { action:"settings", enabled, color } … 追記する/しない・文字の色
-//   PUT  { id, before, after, match?, note? } … 修正
+//   PUT  { id, before, after, note? } … 修正
 //   DELETE { id }                         … 削除
 export default async function handler(req, res) {
   const session = await getSession(req);
@@ -74,7 +73,7 @@ export default async function handler(req, res) {
     const toWrite = {};
     for (const r of rows) {
       const c = clean({ before: r.before, after: r.after });
-      const key = drugKey({ before: r.before, match: "exact" });
+      const key = drugKey({ before: r.before });
       if (c.error || have.has(key)) {
         skipped += 1;
         continue;

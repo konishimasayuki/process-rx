@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 
-const MATCH_LABELS = { exact: "全文一致(規格mgは無視)", strict: "規格まで一致", contains: "一部でも一致" };
 
 async function api(method, body) {
   const res = await fetch("/api/drug-map", {
@@ -23,8 +22,8 @@ export default function DrugMap() {
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
 
-  const [form, setForm] = useState({ before: "", after: "", match: "exact" });
-  const [editing, setEditing] = useState(null); // { id, before, after, match, note }
+  const [form, setForm] = useState({ before: "", after: "" });
+  const [editing, setEditing] = useState(null); // { id, before, after, note }
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkText, setBulkText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -56,7 +55,7 @@ export default function DrugMap() {
     setError("");
     try {
       await api("POST", form);
-      setForm({ before: "", after: "", match: form.match });
+      setForm({ before: "", after: "" });
       flash("追加しました");
       await load();
     } catch (err) {
@@ -183,15 +182,7 @@ export default function DrugMap() {
             maxLength={120}
           />
         </label>
-        <label style={styles.label}>
-          一致のしかた
-          <select style={styles.input} value={form.match} onChange={(e) => setForm({ ...form, match: e.target.value })}>
-            <option value="exact">全文一致(おすすめ。規格mgは無視・メーカー名は同じ薬だけ)</option>
-            <option value="strict">規格(mg)まで一致(5mgだけ、など)</option>
-            <option value="contains">一部でも一致(変換前の文字が、薬名に含まれていれば)</option>
-          </select>
-        </label>
-        <p style={styles.hint}>規格(5mg・10mgなど)は無視するので、書かなくても、どの規格の薬にも変換されます。全角・半角、空白の違いも同じ薬として扱います。メーカー名(「NIG」など)が違う薬には書き込みません。「一部でも一致」は、広く書き込まれるので、使うときは注意してください。</p>
+        <p style={styles.hint}>薬名が完全に同じときだけ、変換後の文字を書き込みます。【般】などの印、規格(5mg・10mg・0.3%など)、全角・半角、空白の違いは、無視して同じ薬として扱います。メーカー名(「NIG」など)が違う薬には書き込みません。</p>
         <button type="submit" style={styles.primary} disabled={busy || !form.before.trim() || !form.after.trim()}>
           追加する
         </button>
@@ -244,14 +235,6 @@ export default function DrugMap() {
                     変換後
                     <input style={styles.input} value={editing.after} onChange={(ev) => setEditing({ ...editing, after: ev.target.value })} />
                   </label>
-                  <label style={styles.label}>
-                    一致のしかた
-                    <select style={styles.input} value={editing.match} onChange={(ev) => setEditing({ ...editing, match: ev.target.value })}>
-                      <option value="exact">{MATCH_LABELS.exact}</option>
-                      <option value="strict">{MATCH_LABELS.strict}</option>
-                      <option value="contains">{MATCH_LABELS.contains}</option>
-                    </select>
-                  </label>
                   <div style={styles.row}>
                     <button type="button" style={styles.primary} onClick={saveEdit} disabled={busy}>
                       保存
@@ -267,11 +250,10 @@ export default function DrugMap() {
                     <div style={styles.before}>{e.before}</div>
                     <div style={styles.arrow}>
                       → <strong>{e.after}</strong>
-                      {e.match !== "exact" && <span style={styles.badge}>{e.match === "strict" ? "規格まで一致" : "一部でも一致"}</span>}
                     </div>
                   </div>
                   <div style={styles.itemButtons}>
-                    <button type="button" style={styles.small} onClick={() => setEditing({ id: e.id, before: e.before, after: e.after, match: e.match, note: e.note })}>
+                    <button type="button" style={styles.small} onClick={() => setEditing({ id: e.id, before: e.before, after: e.after, note: e.note })}>
                       修正
                     </button>
                     <button type="button" style={styles.smallDanger} onClick={() => remove(e)}>
