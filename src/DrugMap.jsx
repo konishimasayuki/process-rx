@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
-const MATCH_LABELS = { exact: "全文一致", contains: "一部でも一致" };
+const MATCH_LABELS = { exact: "全文一致(規格mgは無視)", strict: "規格まで一致", contains: "一部でも一致" };
 
 async function api(method, body) {
   const res = await fetch("/api/drug-map", {
@@ -169,7 +169,7 @@ export default function DrugMap() {
             style={styles.input}
             value={form.before}
             onChange={(e) => setForm({ ...form, before: e.target.value })}
-            placeholder="例: ベンズブロマロン錠25mg「NIG」"
+            placeholder="例: ベンズブロマロン錠「NIG」"
             maxLength={120}
           />
         </label>
@@ -186,11 +186,12 @@ export default function DrugMap() {
         <label style={styles.label}>
           一致のしかた
           <select style={styles.input} value={form.match} onChange={(e) => setForm({ ...form, match: e.target.value })}>
-            <option value="exact">全文一致(おすすめ。規格・メーカーまで同じ薬だけ)</option>
+            <option value="exact">全文一致(おすすめ。規格mgは無視・メーカー名は同じ薬だけ)</option>
+            <option value="strict">規格(mg)まで一致(5mgだけ、など)</option>
             <option value="contains">一部でも一致(変換前の文字が、薬名に含まれていれば)</option>
           </select>
         </label>
-        <p style={styles.hint}>全角・半角、空白の違いは同じ薬として扱います。「一部でも一致」は、規格違いの薬にも書き込まれるので、使うときは注意してください。</p>
+        <p style={styles.hint}>規格(5mg・10mgなど)は無視するので、書かなくても、どの規格の薬にも変換されます。全角・半角、空白の違いも同じ薬として扱います。メーカー名(「NIG」など)が違う薬には書き込みません。「一部でも一致」は、広く書き込まれるので、使うときは注意してください。</p>
         <button type="submit" style={styles.primary} disabled={busy || !form.before.trim() || !form.after.trim()}>
           追加する
         </button>
@@ -247,6 +248,7 @@ export default function DrugMap() {
                     一致のしかた
                     <select style={styles.input} value={editing.match} onChange={(ev) => setEditing({ ...editing, match: ev.target.value })}>
                       <option value="exact">{MATCH_LABELS.exact}</option>
+                      <option value="strict">{MATCH_LABELS.strict}</option>
                       <option value="contains">{MATCH_LABELS.contains}</option>
                     </select>
                   </label>
@@ -265,7 +267,7 @@ export default function DrugMap() {
                     <div style={styles.before}>{e.before}</div>
                     <div style={styles.arrow}>
                       → <strong>{e.after}</strong>
-                      {e.match === "contains" && <span style={styles.badge}>一部でも一致</span>}
+                      {e.match !== "exact" && <span style={styles.badge}>{e.match === "strict" ? "規格まで一致" : "一部でも一致"}</span>}
                     </div>
                   </div>
                   <div style={styles.itemButtons}>

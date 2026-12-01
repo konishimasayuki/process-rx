@@ -243,6 +243,7 @@ async function readOnePage({ doc, srcPage, pageNumber, turn, timeoutMs }) {
     return {
       name: d.name,
       ok: true,
+      turn, // 読み取ったときの向き(追記の文字は、この向きで内容とそろえて書く。あとで向きを変えても、内容と一緒に回る)
       px,
       py,
       // 文字の大きさは、ページ全体の薬名の文字の大きさ(そろえる)。行の高さだけでは、かなだけの行で小さくなる

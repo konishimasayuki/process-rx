@@ -95,7 +95,7 @@ async function embedFont(doc) {
 }
 
 // srcDoc の各ページに、文字を書き込む。
-//   annotations: { "1": [{ text, px, py, size_pt, line }] }  ← ページ番号(1始まり)ごと。line は「何行ぶん下に下げるか」
+//   annotations: { "1": [{ text, px, py, size_pt, line, turn }] }  ← ページ番号(1始まり)ごと。line は「何行ぶん下に下げるか」、turn は読み取ったときの向き
 //   turns      : { "1": 90 }  ← 「向き」で回した角度(時計回り)
 // 同じ srcDoc に同じページを2回書き込まないこと(重ね書きになる)
 export async function applyAnnotations(srcDoc, annotations, turns = {}, color = "black") {
@@ -108,9 +108,11 @@ export async function applyAnnotations(srcDoc, annotations, turns = {}, color = 
     if (!Number.isInteger(index) || index < 0 || index >= srcDoc.getPageCount()) continue;
     const page = srcDoc.getPage(index);
     const geo = pageGeometry(page);
-    const rot = normRot(geo.rotate + (turns[n] || 0));
-    const theta = (rot * Math.PI) / 180;
     for (const seg of annotations[n]) {
+      // 文字の向きは、読み取ったときの向き(seg.turn)に合わせる。あとから「向き」を変えても、文字は内容と一緒に回る。
+      // 読み取ったときの向きが無い古い記録は、いまの向きに合わせる
+      const rot = normRot(geo.rotate + (seg.turn ?? (turns[n] || 0)));
+      const theta = (rot * Math.PI) / 180;
       // 「下に○行」は、まっすぐに表示した状態での下向き。PDFの座標では、書き込む向きに合わせて回した向きになる
       const down = (seg.line || 0) * seg.size_pt * 1.15;
       const x = geo.x + seg.px * geo.w + down * Math.sin(theta);

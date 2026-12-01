@@ -1,6 +1,6 @@
 import { Redis } from "@upstash/redis";
 import { getSession } from "./_session.js";
-import { normalizeDrug, parseImportText } from "./_drug-utils.js";
+import { drugKey, parseImportText } from "./_drug-utils.js";
 import {
   DRUGMAP_HASH,
   DRUGMAP_SETTINGS_KEY,
@@ -26,7 +26,7 @@ function clean(body) {
     value: {
       before,
       after,
-      match: body.match === "contains" ? "contains" : "exact",
+      match: body.match === "contains" ? "contains" : body.match === "strict" ? "strict" : "exact",
       note: String(body.note ?? "").trim().slice(0, 200),
     },
   };
@@ -67,14 +67,14 @@ export default async function handler(req, res) {
     const rows = parseImportText(body.text);
     if (rows.length === 0) return res.status(400).json({ error: "取り込める行がありません(1行に「変換前 → 変換後」の形で入力してください)" });
     const entries = await loadEntries();
-    const have = new Set(entries.map((e) => normalizeDrug(e.before)));
+    const have = new Set(entries.map((e) => drugKey(e)));
     if (entries.length + rows.length > MAX_ENTRIES) return res.status(400).json({ error: `登録できる件数の上限(${MAX_ENTRIES}件)を超えます` });
     let added = 0;
     let skipped = 0;
     const toWrite = {};
     for (const r of rows) {
       const c = clean({ before: r.before, after: r.after });
-      const key = normalizeDrug(r.before);
+      const key = drugKey({ before: r.before, match: "exact" });
       if (c.error || have.has(key)) {
         skipped += 1;
         continue;
@@ -94,7 +94,7 @@ export default async function handler(req, res) {
     if (c.error) return res.status(400).json({ error: c.error });
     const entries = await loadEntries();
     if (entries.length >= MAX_ENTRIES) return res.status(400).json({ error: `登録できる件数の上限(${MAX_ENTRIES}件)です` });
-    const dup = entries.find((e) => normalizeDrug(e.before) === normalizeDrug(c.value.before)); // 一致のしかたが違っても、同じ薬名は重複
+    const dup = entries.find((e) => drugKey(e) === drugKey(c.value)); // 規格(mg)が違うだけの薬は、同じ薬として重複
     if (dup) return res.status(409).json({ error: `「${dup.before}」はすでに登録されています(変換後: ${dup.after})`, existing: dup });
     const entry = { id: newId(), ...c.value, created_at: now, created_by: session.name, updated_at: now, updated_by: session.name };
     await redis.hset(HASH, { [entry.id]: JSON.stringify(entry) });
@@ -108,7 +108,7 @@ export default async function handler(req, res) {
     const c = clean(body);
     if (c.error) return res.status(400).json({ error: c.error });
     const entries = await loadEntries();
-    const dup = entries.find((e) => e.id !== existing.id && normalizeDrug(e.before) === normalizeDrug(c.value.before));
+    const dup = entries.find((e) => e.id !== existing.id && drugKey(e) === drugKey(c.value));
     if (dup) return res.status(409).json({ error: `「${dup.before}」はすでに登録されています` });
     const entry = { ...existing, ...c.value, updated_at: now, updated_by: session.name };
     await redis.hset(HASH, { [entry.id]: JSON.stringify(entry) });

@@ -8,7 +8,7 @@ import { textWidth } from "./_annotate.js";
 async function fit(text, line) {
   const size0 = line.size_pt;
   const avail = line.free_w_pt;
-  const base = { px: line.px, py: line.py };
+  const base = { px: line.px, py: line.py, turn: line.turn };
   const w0 = await textWidth(text, size0);
   if (w0 <= avail) return [{ ...base, text, size_pt: size0, line: 0 }];
   const s1 = (size0 * avail) / w0;
