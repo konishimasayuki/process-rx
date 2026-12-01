@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Modal from "./Modal.jsx";
 import FaxPreviewPanel from "./FaxPreviewPanel.jsx";
+import RxAnnotationPanel from "./RxAnnotationPanel.jsx";
 import FaxPrintButton from "./FaxPrintButton.jsx";
 import RpEditor, { toRps } from "./RpEditor.jsx";
 import FaxRegroup from "./FaxRegroup.jsx";
@@ -29,6 +30,12 @@ function dayLabel(dateStr, today) {
 function pagesLabel(pages) {
   if (!pages || pages.length === 0) return "—";
   return pages.length === 1 ? `${pages[0]}頁` : `${pages[0]}-${pages[pages.length - 1]}頁`;
+}
+
+// 薬変換表で追記した薬の数(「追記しない」にしている処方箋は0)
+function annotatedCount(item) {
+  if (item.annotate === false || !item.rx_lines) return 0;
+  return Object.values(item.rx_lines).flat().filter((l) => l.status === "annotated").length;
 }
 
 const KIND_LABELS = { prescription: "処方箋", cover: "送付状など", ad: "広告・宣伝" };
@@ -578,6 +585,7 @@ export default function FaxQueue({ canManage = false }) {
                     {kindOf(item) === "ad" && <span style={styles.badgeAd}>広告</span>}
                     {item.extract_status === "pending" && <span style={styles.badgeReading}>読み取り中</span>}
                     {item.analysis_failed && <span style={styles.badgeFail}>読取失敗</span>}
+                    {annotatedCount(item) > 0 && <span style={styles.badgeNote}>追記{annotatedCount(item)}</span>}
                     {!item.imported && item.auto_printed_at && <span style={styles.badgeGreen}>自動印刷済</span>}
                     {item.manual_printed_at && <span style={styles.badgeManual}>手動印刷済</span>}
                     {!item.imported && item.printed_at && !item.auto_printed_at && !item.manual_printed_at && (
@@ -630,6 +638,17 @@ export default function FaxQueue({ canManage = false }) {
               />
             ) : (
               <p style={styles.note}>このPDFは大きすぎて保存されていないため、プレビューはありません。</p>
+            )}
+
+            {editing.kind === "prescription" && editing.item.fax_id && editing.item.has_pdf && (
+              <RxAnnotationPanel
+                key={editing.item.id}
+                item={editing.item}
+                onItemUpdated={(updated) => {
+                  applyUpdated([updated]);
+                  setEditing((prev) => (prev ? { ...prev, item: updated } : prev));
+                }}
+              />
             )}
 
             <div style={styles.pdfButtons}>
@@ -995,6 +1014,7 @@ const styles = {
   badgeDemo: { ...badge, background: "#fef3c7", color: "#92400e" },
   badgeImport: { ...badge, background: "#e0e7ff", color: "#3730a3" },
   badgeAd: { ...badge, background: "#fef3c7", color: "#92400e" },
+  badgeNote: { ...badge, background: "#fef3c7", color: "#92400e", fontWeight: 700 },
   badgeFail: { ...badge, background: "#fef2f2", color: "#b91c1c", fontWeight: 700 },
   aiWarning: { background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "8px", padding: "0.6rem 0.8rem", margin: "0 0 0.6rem 0", display: "flex", flexDirection: "column", gap: "0.35rem" },
   bulkProgress: { fontSize: "0.82rem", color: "#2563eb", margin: "0 0 0.6rem 0", fontWeight: 700 },

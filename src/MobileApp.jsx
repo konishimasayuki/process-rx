@@ -1,6 +1,6 @@
 import { useState } from "react";
 import PublicBoard from "./PublicBoard.jsx";
-import FaxQueue from "./FaxQueue.jsx";
+import FaxSection from "./FaxSection.jsx";
 import MobileHome from "./MobileHome.jsx";
 import TimecardTab from "./TimecardTab.jsx";
 import MobileSettings from "./MobileSettings.jsx";
@@ -44,7 +44,7 @@ export default function MobileApp({ session, onLogout, onSwitchToAdmin }) {
               </p>
             </div>
           ))}
-        {tab === "fax" && <FaxQueue canManage={session.role === "admin"} />}
+        {tab === "fax" && <FaxSection canManage={session.role === "admin"} />}
         {tab === "home" && <MobileHome session={session} onNavigate={setTab} />}
         {tab === "timecard" && <TimecardTab />}
         {tab === "settings" && (

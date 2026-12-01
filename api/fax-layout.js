@@ -17,6 +17,9 @@ export async function rebuildItemPdf(record) {
     crops: record.crops || {},
     turns: record.turns || {},
     layout: record.layout || { fit: "auto", zoom: 1 },
+    // 薬変換表の追記(「追記しない」にした記録には書き込まない)
+    annotations: record.annotate === false ? undefined : record.annotations,
+    annotate_color: record.annot_color,
   });
   await redis.set(`fax:pdf:${record.id}`, Buffer.from(bytes).toString("base64"), { ex: TTL });
   record.sheet_count = await countSheets(bytes); // 向きを変えると横長になり、枚数が変わることがある

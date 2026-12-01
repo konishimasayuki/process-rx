@@ -19,6 +19,16 @@ export default function FaxPreviewPanel({ item, onItemUpdated }) {
 
   useEffect(() => () => clearTimeout(timer.current), []);
 
+  // 追記の操作など、このパネルの外でPDFが作り直されたときも、プレビューを新しくする
+  useEffect(() => {
+    if (item.pdf_updated_at) {
+      setVersion(item.pdf_updated_at);
+      setLayout(item.layout || { fit: "auto", zoom: 1 });
+      setTurns(item.turns || {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item.pdf_updated_at]);
+
   function apply(next, nextTurns = turns) {
     setLayout(next);
     setTurns(nextTurns);

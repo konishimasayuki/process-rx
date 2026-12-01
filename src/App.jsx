@@ -3,6 +3,7 @@ import DestinationsList from "./DestinationsList.jsx";
 import DeliveryBoard from "./DeliveryBoard.jsx";
 import Settings from "./Settings.jsx";
 import FaxQueue from "./FaxQueue.jsx";
+import DrugMap from "./DrugMap.jsx";
 import Employees from "./Employees.jsx";
 import PublicBoard from "./PublicBoard.jsx";
 import MobileApp from "./MobileApp.jsx";
@@ -95,7 +96,10 @@ const MENU_SECTIONS = [
   },
   {
     label: "処方箋",
-    items: [{ key: "fax", label: "FAX受信一覧" }],
+    items: [
+      { key: "fax", label: "FAX受信一覧" },
+      { key: "drugmap", label: "薬変換表" },
+    ],
   },
   {
     label: "薬局配達",
@@ -217,6 +221,7 @@ function Dashboard({ session, onLogout, onSwitchToMobile }) {
         {tab === "timecard-admin" && <TimecardAdmin />}
         {tab === "payslips" && <Payslips />}
         {tab === "fax" && <FaxQueue canManage={session?.role === "admin"} />}
+        {tab === "drugmap" && <DrugMap />}
         {tab === "employees" && <Employees />}
         {tab === "board" && <DeliveryBoard />}
         {tab === "destinations" && <DestinationsList />}

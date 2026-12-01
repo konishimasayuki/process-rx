@@ -64,6 +64,9 @@ export default async function handler(req, res) {
   items.forEach((it) => it.source_pages.forEach((n) => itemOfPage.set(n, it)));
   const allCrops = Object.assign({}, ...items.map((it) => it.crops || {}));
   const allTurns = Object.assign({}, ...items.map((it) => it.turns || {}));
+  // 薬変換表の追記は、ページごとに持っているので、まとめ直しても、そのページの追記は引き継ぐ
+  const allAnnotations = Object.assign({}, ...items.map((it) => it.annotations || {}));
+  const allRxLines = Object.assign({}, ...items.map((it) => it.rx_lines || {}));
 
   const plan = groups.map((g) => {
     const pages = g.map(Number);
@@ -129,7 +132,18 @@ export default async function handler(req, res) {
     const crops = pick(allCrops, p.pages);
     const turns = pick(allTurns, p.pages);
     const layout = p.base.layout || { fit: "auto", zoom: 1 };
-    const bytes = await buildItemPdf(srcDoc, { kind: p.kind, source_pages: p.pages, crops, turns, layout });
+    const annotations = p.kind === "prescription" ? pick(allAnnotations, p.pages) : {};
+    const rxLines = p.kind === "prescription" ? pick(allRxLines, p.pages) : {};
+    const annotate = p.base.annotate; // 「追記しない」にしていたら、そのまま
+    const bytes = await buildItemPdf(srcDoc, {
+      kind: p.kind,
+      source_pages: p.pages,
+      crops,
+      turns,
+      layout,
+      annotations: annotate === false ? undefined : annotations,
+      annotate_color: p.base.annot_color,
+    });
     const pdfBase64 = Buffer.from(bytes).toString("base64");
     const hasPdf = pdfBase64.length <= MAX_STORED_PDF_BASE64;
     if (hasPdf) await redis.set(`fax:pdf:${p.id}`, pdfBase64, { ex: TTL });
@@ -156,6 +170,10 @@ export default async function handler(req, res) {
       layout,
       has_pdf: hasPdf,
       extracted,
+      rx_lines: Object.keys(rxLines).length ? rxLines : undefined,
+      annotations: Object.keys(annotations).length ? annotations : undefined,
+      annotate: p.kind === "prescription" ? annotate : undefined,
+      annot_color: p.base.annot_color,
       // まとめ直したものは未印刷に戻す(必要なら画面から印刷)。読み直しだけのときは、印刷の記録をそのまま残す
       printed_at: p.reread ? p.base.printed_at ?? null : null,
       auto_printed_at: p.reread ? p.base.auto_printed_at : undefined,

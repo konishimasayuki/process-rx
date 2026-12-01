@@ -16,6 +16,7 @@ import {
 import { recordAiStatus } from "./_ai-status.js";
 import { saveSummary, summaryOf } from "./_fax-store.js";
 import { detectOrientations } from "./_fax-orient.js";
+import { pickPages, prepareAnnotations } from "./_rx-flow.js";
 import { notifyFax } from "./_push.js";
 
 const redis = Redis.fromEnv();
@@ -188,6 +189,19 @@ export default async function handler(req, res) {
   const sender = pickSender(rawSender, groups);
   const dateKey = `fax:date:${jstDate()}`;
 
+  // 薬変換表の追記: 変換表があり、追記がオンのときだけ、処方箋の薬の行を読み取って、書き込む文字を決める
+  // (変換表が空なら、AIは呼ばない。失敗しても、追記なしで取り込む)
+  let rx = null;
+  let rxFailure = null;
+  const rxStarted = Date.now();
+  try {
+    rx = await prepareAnnotations({ redis, srcDoc, pdfBuffer, groups, turns, remaining });
+    if (rx) timings.rx_ms = Date.now() - rxStarted;
+  } catch (err) {
+    console.error("rx annotate failed:", err);
+    rxFailure = String(err?.message || err).slice(0, 200);
+  }
+
   // 3) グループごとに、並べたPDFを作って保存
   const receivedAt = new Date().toISOString();
   const createdIds = [];
@@ -201,12 +215,18 @@ export default async function handler(req, res) {
     const layout = { fit: "auto", zoom: 1 };
     const groupCrops = Object.fromEntries(g.pages.filter((n) => crops[String(n)]).map((n) => [String(n), crops[String(n)]]));
     const groupTurns = Object.fromEntries(g.pages.filter((n) => turns[String(n)]).map((n) => [String(n), turns[String(n)]]));
+    const isRx = g.kind === "prescription" && !!rx;
+    const groupAnnotations = isRx ? pickPages(rx.annotations, g.pages) : {};
+    const groupRxLines = isRx ? pickPages(rx.rx_lines, g.pages) : {};
+    const groupRxErrors = isRx ? pickPages(rx.errors, g.pages) : {};
     const mergedBytes = await buildItemPdf(srcDoc, {
       kind: g.kind,
       source_pages: g.pages,
       crops: groupCrops,
       turns: groupTurns,
       layout,
+      annotations: groupAnnotations,
+      annotate_color: rx?.settings.color,
     });
     const mergedBase64 = Buffer.from(mergedBytes).toString("base64");
     const hasPdf = mergedBase64.length <= MAX_STORED_PDF_BASE64;
@@ -248,6 +268,12 @@ export default async function handler(req, res) {
       layout,
       has_pdf: hasPdf,
       extracted: g.extracted,
+      // 薬変換表の追記(あれば)
+      rx_lines: isRx && Object.keys(groupRxLines).length ? groupRxLines : undefined,
+      annotations: isRx && Object.keys(groupAnnotations).length ? groupAnnotations : undefined,
+      annotate: isRx ? true : undefined,
+      annot_color: isRx ? rx.settings.color : undefined,
+      rx_error: isRx ? (Object.values(groupRxErrors)[0] || undefined) : g.kind === "prescription" ? rxFailure || undefined : undefined,
     };
 
     const existed = await redis.exists(itemKey);

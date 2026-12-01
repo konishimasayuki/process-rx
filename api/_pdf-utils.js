@@ -8,6 +8,7 @@ import {
   rectangle,
   rgb,
 } from "pdf-lib";
+import { applyAnnotations } from "./_annotate.js";
 
 // A4横(pt)
 const SHEET_W = 841.89;
@@ -213,9 +214,20 @@ export async function buildPlainPdf(srcDoc, pageIndexes) {
 }
 
 // 区分に応じて、保存するPDFを作る
-export async function buildItemPdf(srcDoc, { kind, source_pages, crops, turns, layout }) {
+//   annotations: 処方箋に書き込む文字(薬変換表)。{ "ページ番号": [{ text, px, py, size_pt, line }] }
+export async function buildItemPdf(srcDoc, { kind, source_pages, crops, turns, layout, annotations, annotate_color }) {
   const indexes = source_pages.map((n) => n - 1);
   if (kind === "ad") return buildPlainPdf(srcDoc, indexes);
+  if (kind === "prescription" && annotations) {
+    // このグループのページにだけ、文字を書き込む(同じページへ2回書かないよう、1グループにつき1回)
+    const mine = Object.fromEntries(source_pages.filter((n) => annotations[String(n)]?.length).map((n) => [String(n), annotations[String(n)]]));
+    const myTurns = Object.fromEntries(source_pages.map((n) => [String(n), turns?.[String(n)] || 0]));
+    if (Object.keys(mine).length) {
+      await applyAnnotations(srcDoc, mine, myTurns, annotate_color || "black");
+      // pdf-lib の embedPage は、メモリ上で書き足した内容を拾わない。いったん保存して読み込み直すと、書き込みが反映される
+      srcDoc = await PDFDocument.load(await srcDoc.save(), { ignoreEncryption: true });
+    }
+  }
   const cropList = kind === "prescription" ? source_pages.map((n) => crops?.[String(n)] || null) : [];
   return buildTwoUpPdf(srcDoc, indexes, {
     crops: cropList,
