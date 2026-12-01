@@ -629,7 +629,7 @@ export default function FaxQueue({ canManage = false }) {
 
             {editing.item.has_pdf ? (
               <FaxPreviewPanel
-                key={editing.item.id}
+                key={`preview-${editing.item.id}`}
                 item={editing.item}
                 onItemUpdated={(updated) => {
                   applyUpdated([updated]);
@@ -642,7 +642,7 @@ export default function FaxQueue({ canManage = false }) {
 
             {editing.kind === "prescription" && editing.item.fax_id && editing.item.has_pdf && (
               <RxAnnotationPanel
-                key={editing.item.id}
+                key={`rx-${editing.item.id}`}
                 item={editing.item}
                 onItemUpdated={(updated) => {
                   applyUpdated([updated]);

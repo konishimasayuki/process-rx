@@ -11,6 +11,58 @@ const SIG_H = 64;
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
+// 中央付近で、処方箋と検査情報のあいだの「文字の無い縦の帯」を見つけて、切る位置を決める。
+//  文字の無い帯(ページの上から下まで、文字が1つも無い縦の空白)で切れば、処方箋の文字を切り落とすことがない。
+//  切り取り線(点線)は捨てない(処方箋の文字が線の位置まで張り出していることがあるため)。
+//  1) 中央にいちばん近い「文字の無い縦の帯」(+ 隣の切り取り線)
+//  2) 帯が無ければ、文字の量がいちばん少ない列
+export function findCut(gray, W, H, density, y0, y1) {
+  const span = y1 - y0;
+  const from = Math.floor(W * 0.38);
+  const to = Math.ceil(W * 0.62);
+  const mid = W / 2;
+
+  // 文字の無い縦の帯(中央付近。細すぎる帯は除く)
+  const bands = [];
+  let run = null;
+  for (let x = from; x <= to; x++) {
+    if (density[x] <= 0.04) {
+      if (!run) run = { start: x, end: x };
+      run.end = x;
+    } else if (run) {
+      bands.push(run);
+      run = null;
+    }
+  }
+  if (run) bands.push(run);
+  const wide = bands.filter((b) => b.end - b.start + 1 >= Math.max(4, 0.01 * W));
+
+  if (wide.length) {
+    // 中央にいちばん近い帯(帯の中に中央があれば距離0)。同じなら、狭いほう(ブロックの間の隙間らしい)
+    const dist = (b) => (mid < b.start ? b.start - mid : mid > b.end ? mid - b.end : 0);
+    const band = wide.reduce((a, c) => (dist(c) < dist(a) || (dist(c) === dist(a) && c.end - c.start < a.end - a.start) ? c : a));
+
+    // 切る位置は、帯の真ん中(どちらの文字からも遠い)。帯の端は、文字の左端のまばらな列を含むことがあるので使わない。
+    // 切り取り線は、捨てない: 処方箋の見出しの文字が、線の位置まで張り出していることがあり、線ごと捨てると文字を削ってしまうため。
+    // (線は、帯のどちら側にあっても、そちらの部品に細く残るだけ)
+    const center = Math.round((band.start + band.end) / 2);
+    const small = Math.min(0.006 * W, (band.end - band.start) / 4);
+    return { cut: center, half: small, how: "gap" };
+  }
+
+  // 帯が無いとき: 文字の量がいちばん少ない列
+  let min = Infinity;
+  let cut = mid;
+  for (let x = Math.floor(W * 0.42); x <= Math.ceil(W * 0.58); x++) {
+    const v = (density[x - 2] + density[x - 1] + density[x] + density[x + 1] + density[x + 2]) / 5;
+    if (v < min) {
+      min = v;
+      cut = x;
+    }
+  }
+  return { cut, half: 0.004 * W, how: "valley" };
+}
+
 // 切る位置と、右側(検査情報)の「画像の特徴」を求める
 //   戻り値: { x: 切る位置(0〜1), sig: 右側の特徴(base64), how: "gap"|"valley" }
 export async function analyzeSplit(doc, pageNumber, turn) {
@@ -29,83 +81,7 @@ export async function analyzeSplit(doc, pageNumber, turn) {
     density[x] = n / (y1 - y0);
   }
 
-  // 切る位置を探す。いちばん確かな手がかりは、真ん中の点線(切り取り線)。
-  //  1) 点線: 中央付近の列で、短い線の連続が多数ある(長さが短く・数が多く・全体の量が中くらい)
-  //  2) なければ、中央付近の、文字の無い縦の空白のうち、いちばん広いもの
-  //  3) それも無ければ、文字の量がいちばん少ない列
-  let cut;
-  let half; // 切る位置の左右で、捨てる幅(点線・空白は、どちらの部品にも入れない)
-  let how;
-  const span = y1 - y0;
-  const isDashed = (x) => {
-    let runs = 0;
-    let longest = 0;
-    let run = 0;
-    let ink = 0;
-    for (let y = y0; y < y1; y++) {
-      if (gray[y * W + x] < INK_LUMINANCE) {
-        run++;
-        ink++;
-      } else if (run) {
-        if (run >= 2) runs++;
-        longest = Math.max(longest, run);
-        run = 0;
-      }
-    }
-    if (run >= 2) runs++;
-    longest = Math.max(longest, run);
-    const d = ink / span;
-    return runs >= 12 && longest <= 0.05 * span && d >= 0.2 && d <= 0.85;
-  };
-  const dashedFrom = Math.floor(W * 0.38);
-  const dashedTo = Math.ceil(W * 0.62);
-  const dashed = [];
-  for (let x = dashedFrom; x <= dashedTo; x++) if (isDashed(x)) dashed.push(x);
-  // 点線は細い(1〜数列)ので、近い列をひとまとまりにして、中央に近いものを選ぶ
-  const groups = [];
-  for (const x of dashed) {
-    const g = groups[groups.length - 1];
-    if (g && x - g.end <= 2) g.end = x;
-    else groups.push({ start: x, end: x });
-  }
-  const line = groups.reduce((best, g) => (!best || Math.abs((g.start + g.end) / 2 - W / 2) < Math.abs((best.start + best.end) / 2 - W / 2) ? g : best), null);
-  if (line && line.end - line.start <= 0.02 * W) {
-    cut = (line.start + line.end) / 2;
-    half = (line.end - line.start) / 2 + 0.008 * W;
-    how = "line";
-  } else {
-    const from = Math.floor(W * 0.42);
-    const to = Math.ceil(W * 0.58);
-    let best = null;
-    let run = null;
-    for (let x = from; x <= to; x++) {
-      if (density[x] <= 0.015) {
-        if (!run) run = { start: x, end: x };
-        run.end = x;
-      } else if (run) {
-        if (!best || run.end - run.start > best.end - best.start) best = run;
-        run = null;
-      }
-    }
-    if (run && (!best || run.end - run.start > best.end - best.start)) best = run;
-    if (best && best.end - best.start >= 3) {
-      cut = (best.start + best.end) / 2;
-      half = (best.end - best.start) / 2;
-      how = "gap";
-    } else {
-      let min = Infinity;
-      cut = W / 2;
-      for (let x = from; x <= to; x++) {
-        const v = (density[x - 2] + density[x - 1] + density[x] + density[x + 1] + density[x + 2]) / 5;
-        if (v < min) {
-          min = v;
-          cut = x;
-        }
-      }
-      half = 0.004 * W;
-      how = "valley";
-    }
-  }
+  const { cut, half, how } = findCut(gray, W, H, density, y0, y1);
 
   // 右側(検査情報)を縮めた「文字の濃さ」の並び(重複の見分けに使う)
   const sig = new Uint8Array(SIG_W * SIG_H);
