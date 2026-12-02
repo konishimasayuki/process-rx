@@ -14,16 +14,25 @@ async function fit(text, line) {
   const s1 = (size0 * avail) / w0;
   if (s1 >= size0 * 0.62) return [{ ...base, text, size_pt: round(s1), line: 0 }];
 
-  // 2行に分ける: 「 や ( の前で分けるのを優先し、なければほぼ真ん中で
+  // 入らないときは、2行・3行・4行…と、下の行に分ける(「入りませんでした」にはしない)。
+  // 「 や ( の前で分けるのを優先し、なければ均等に
   const chars = [...text];
-  let cut = chars.findIndex((c, i) => i >= chars.length * 0.3 && i <= chars.length * 0.7 && (c === "「" || c === "(" || c === "（"));
-  if (cut < 0) cut = Math.ceil(chars.length / 2);
-  const parts = [chars.slice(0, cut).join(""), chars.slice(cut).join("")].filter(Boolean);
-  const sizeTwo = size0 * 0.85;
-  const widest = Math.max(...(await Promise.all(parts.map((p) => textWidth(p, sizeTwo)))));
-  const s2 = widest <= avail ? sizeTwo : (sizeTwo * avail) / widest;
-  if (s2 < size0 * 0.5) return null;
-  return parts.map((p, i) => ({ ...base, text: p, size_pt: round(s2), line: i }));
+  let last = null;
+  for (let n = 2; n <= 4; n++) {
+    let parts;
+    const cut = chars.findIndex((c, i) => n === 2 && i >= chars.length * 0.3 && i <= chars.length * 0.7 && (c === "「" || c === "(" || c === "（"));
+    if (cut > 0) parts = [chars.slice(0, cut).join(""), chars.slice(cut).join("")];
+    else {
+      const per = Math.ceil(chars.length / n);
+      parts = Array.from({ length: n }, (_, k) => chars.slice(k * per, (k + 1) * per).join("")).filter(Boolean);
+    }
+    const sizeN = size0 * 0.85;
+    const widest = Math.max(...(await Promise.all(parts.map((p) => textWidth(p, sizeN)))));
+    const sN = widest <= avail ? sizeN : (sizeN * avail) / widest;
+    last = parts.map((p, i) => ({ ...base, text: p, size_pt: round(sN), line: i }));
+    if (sN >= size0 * 0.5) return last;
+  }
+  return last; // 小さくなっても、必ず書き込む
 }
 
 const round = (v) => Math.round(v * 100) / 100;
