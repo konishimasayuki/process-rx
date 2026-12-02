@@ -370,7 +370,7 @@ async function readOnePage({ doc, srcPage, pageNumber, turn, timeoutMs }) {
         const fe = 0.96 * W;
         const baselineB = (d.box[3] * H) / 1000 - 0.12 * bh;
         const { px, py } = uprightToPdf(fs / W, baselineB / H, rot);
-        return { name: d.name, ok: true, guess: true, turn, px, py, size_pt: Math.round(bh * 0.6 * pxToPt * 100) / 100, free_w_pt: Math.round((fe - fs) * pxToPt * 100) / 100, reason: snap.reason, dbg: snap.dbg };
+        return { name: d.name, ok: true, guess: true, turn, px, py, size_pt: Math.round(bh * 0.9 * pxToPt * 100) / 100, free_w_pt: Math.round((fe - fs) * pxToPt * 100) / 100, reason: snap.reason, dbg: snap.dbg };
       }
       return { name: d.name, ok: false, reason: snap.reason, dbg: snap.dbg };
     }
@@ -383,7 +383,7 @@ async function readOnePage({ doc, srcPage, pageNumber, turn, timeoutMs }) {
       px,
       py,
       // 文字の大きさは、ページ全体の薬名の文字の大きさ(そろえる)。行の高さだけでは、かなだけの行で小さくなる
-      size_pt: Math.round(snap.em * 0.67 * pxToPt * 100) / 100,
+      size_pt: Math.round(snap.em * 1.0 * pxToPt * 100) / 100,
       free_w_pt: Math.round((snap.freeEnd - snap.freeStart) * pxToPt * 100) / 100,
     };
   });
