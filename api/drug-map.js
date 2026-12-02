@@ -62,22 +62,8 @@ export default async function handler(req, res) {
     return;
   }
 
-  // 受信済みの処方箋にある薬名を、変換前として取り込む(変換後は空。表で入力する)
-  if (req.method === "POST" && body.action === "import_fax") {
-    const ids = await redis.lrange("fax:queue", 0, -1);
-    let scanned = 0;
-    const names = [];
-    for (let i = 0; i < ids.length; i += 100) {
-      const raw = await redis.mget(...ids.slice(i, i + 100).map((id) => `fax:item:${id}`));
-      for (const rec of raw.map(parse).filter(Boolean)) {
-        const isRx = rec.kind ? rec.kind === "prescription" : rec.is_prescription;
-        if (!isRx) continue; // 処方箋だけ(送付状・広告などは見ない)
-        const before = names.length;
-        for (const lines of Object.values(rec.rx_lines || {})) for (const l of lines || []) if (l?.name) names.push(l.name);
-        for (const rp of rec.extracted?.rps || []) for (const d of rp?.drugs || []) if (d?.name) names.push(d.name);
-        if (names.length > before) scanned += 1;
-      }
-    }
+  // 薬名のリストを、変換前として登録する(変換後は空。表で入力する)
+  async function addNames(names) {
     const entries = await loadEntries();
     const have = new Set(entries.map((e) => drugKey(e)));
     const toWrite = {};
@@ -103,7 +89,36 @@ export default async function handler(req, res) {
       added += 1;
     }
     if (added) await redis.hset(HASH, toWrite);
-    res.status(200).json({ status: "ok", added, duplicated: dup, invalid: bad, prescriptions: scanned, names: names.length });
+    return { added, duplicated: dup, invalid: bad };
+  }
+
+  // 受信済みの処方箋にある薬名を、変換前として取り込む。薬名がまだ読めていない処方箋のidも返す(画面が1通ずつ読み取る)
+  if (req.method === "POST" && body.action === "import_fax") {
+    const ids = await redis.lrange("fax:queue", 0, -1);
+    let scanned = 0;
+    const names = [];
+    const unread = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      const raw = await redis.mget(...ids.slice(i, i + 100).map((id) => `fax:item:${id}`));
+      for (const rec of raw.map(parse).filter(Boolean)) {
+        const isRx = rec.kind ? rec.kind === "prescription" : rec.is_prescription;
+        if (!isRx) continue; // 処方箋だけ(送付状・広告などは見ない)
+        const before = names.length;
+        for (const lines of Object.values(rec.rx_lines || {})) for (const l of lines || []) if (l?.name) names.push(l.name);
+        for (const rp of rec.extracted?.rps || []) for (const d of rp?.drugs || []) if (d?.name) names.push(d.name);
+        if (names.length > before) scanned += 1;
+        else if (rec.fax_id) unread.push(rec.id);
+      }
+    }
+    const r = await addNames(names);
+    res.status(200).json({ status: "ok", ...r, prescriptions: scanned, names: names.length, unread_ids: unread.slice(0, 500) });
+    return;
+  }
+
+  // 画面が処方箋のPDFから読み取った薬名を、登録する
+  if (req.method === "POST" && body.action === "import_names") {
+    const names = (Array.isArray(body.names) ? body.names : []).slice(0, 2000).map((n) => String(n ?? ""));
+    res.status(200).json({ status: "ok", ...(await addNames(names)) });
     return;
   }
 

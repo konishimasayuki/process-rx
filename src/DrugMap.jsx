@@ -129,19 +129,52 @@ export default function DrugMap() {
     setBusy(false);
   }
 
+  const [progress, setProgress] = useState("");
+
+  // 受信済みの処方箋から薬名を取り込む。薬名がまだ読めていない処方箋は、AIでPDFを読んで取り込む
   async function importFromFax() {
     if (!window.confirm("受信済みの処方箋にある薬名を、変換前として取り込みます(【般】などの印と規格は省きます)。変換後は空のまま入ります。よろしいですか?")) return;
     setBusy(true);
     setError("");
+    let added = 0;
+    let dupl = 0;
     try {
-      const data = await api("POST", { action: "import_fax" });
-      if (data.names === 0) flash("薬名を読み取り済みの処方箋が、ありませんでした");
-      else flash(`処方箋${data.prescriptions}通から、${data.added}件を追加しました(重複${data.duplicated}件は読み飛ばし)`);
+      const first = await api("POST", { action: "import_fax" });
+      added += first.added;
+      dupl += first.duplicated;
+      const unread = first.unread_ids || [];
+      let pdfRead = 0;
+      if (unread.length && window.confirm(`薬名がまだ読めていない処方箋が${unread.length}通あります。AIでPDFを読み取って、取り込みますか?(1通あたり数円・1通ずつ読むので、少し時間がかかります。この画面を開いたままにしてください)`)) {
+        let failed = 0;
+        for (let i = 0; i < unread.length; i++) {
+          setProgress(`読み取り中… ${i + 1} / ${unread.length}通`);
+          try {
+            const r = await fetch("/api/fax-annotate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: unread[i], action: "names" }) });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) {
+              failed += 1;
+              continue;
+            }
+            pdfRead += 1;
+            if (d.names?.length) {
+              const g = await api("POST", { action: "import_names", names: d.names });
+              added += g.added;
+              dupl += g.duplicated;
+            }
+          } catch {
+            failed += 1;
+          }
+        }
+        setProgress("");
+        flash(`処方箋${first.prescriptions + pdfRead}通から、${added}件を追加しました(重複${dupl}件は読み飛ばし${failed ? `、読み取れなかった処方箋${failed}通` : ""})`);
+      } else if (first.names === 0) flash("薬名を読み取り済みの処方箋が、ありませんでした");
+      else flash(`処方箋${first.prescriptions}通から、${added}件を追加しました(重複${dupl}件は読み飛ばし)`);
       await load();
-      if (data.added) setOnlyEmpty(true);
+      if (added) setOnlyEmpty(true);
     } catch (err) {
       setError(err.message);
     }
+    setProgress("");
     setBusy(false);
   }
 
@@ -207,6 +240,7 @@ export default function DrugMap() {
         下の表の文字を直接書き換えると、そのまま保存されます。一番下の空の行に、変換前と変換後を入れると、追加されます。薬名が完全に同じときだけ書き込みます。【般】などの印、規格(5mg・10mgなど)、全角・半角、空白の違いは、無視して同じ薬として扱います。メーカー名(「NIG」など)が違う薬には書き込みません。
       </p>
 
+      {progress && <p style={styles.message}>{progress}</p>}
       {message && <p style={styles.message}>{message}</p>}
       {error && <p style={styles.error}>{error}</p>}
 

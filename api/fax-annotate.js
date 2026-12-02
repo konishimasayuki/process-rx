@@ -5,6 +5,7 @@ import { rebuildItemPdf } from "./fax-layout.js";
 import { loadEntries, loadSettings } from "./_drug-store.js";
 import { planAnnotations } from "./_rx-annotation.js";
 import { readAndPlan } from "./_rx-flow.js";
+import { readRxPages } from "./_fax-rx.js";
 
 const redis = Redis.fromEnv();
 const ID_RE = /^[A-Za-z0-9_-]+$/;
@@ -24,6 +25,20 @@ export default async function handler(req, res) {
   const record = typeof raw === "string" ? JSON.parse(raw) : raw;
   if ((record.kind || (record.is_prescription ? "prescription" : "")) !== "prescription") {
     return res.status(400).json({ error: "処方箋のみ対応しています" });
+  }
+
+  // 薬名だけ読み取って返す(記録は変えない)。薬変換表への取り込みに使う
+  if (action === "names") {
+    const src = record.fax_id ? await redis.get(`fax:src:${record.fax_id}`) : null;
+    if (!src) return res.status(410).json({ error: "元のPDFが残っていません" });
+    const pdfBuffer = Buffer.from(String(src), "base64");
+    const srcDoc = await PDFDocument.load(pdfBuffer, { ignoreEncryption: true });
+    const pages = (record.source_pages || []).map((n) => ({ n, turn: record.turns?.[String(n)] || 0 }));
+    const read = await readRxPages({ srcDoc, pdfBuffer, pages, timeoutMs: 45_000 });
+    const names = [];
+    for (const r of Object.values(read)) for (const l of r.lines || []) names.push(l.name);
+    if (names.length === 0 && Object.values(read).some((r) => r.error)) return res.status(502).json({ error: "薬の読み取りに失敗しました" });
+    return res.status(200).json({ status: "ok", names });
   }
 
   const settings = await loadSettings(redis);
