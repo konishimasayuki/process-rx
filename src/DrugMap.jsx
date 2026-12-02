@@ -26,6 +26,7 @@ export default function DrugMap() {
   const [newRow, setNewRow] = useState({ before: "", after: "" }); // 一番下の、追加用の空の行
   const [savingId, setSavingId] = useState("");
   const [badId, setBadId] = useState("");
+  const [onlyEmpty, setOnlyEmpty] = useState(false); // 変換後が未入力の行だけ見る
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkText, setBulkText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -63,9 +64,9 @@ export default function DrugMap() {
     const after = d.after.trim();
     const done = () => setDrafts((x) => { const n = { ...x }; delete n[e.id]; return n; });
     if (before === e.before && after === e.after) return done();
-    if (!before || !after) {
+    if (!before) {
       setBadId(e.id);
-      setError("変換前・変換後は、空にできません(消したいときは、右端の「削除」)");
+      setError("変換前は、空にできません(消したいときは、右端の「削除」)");
       return;
     }
     setSavingId(e.id);
@@ -128,6 +129,22 @@ export default function DrugMap() {
     setBusy(false);
   }
 
+  async function importFromFax() {
+    if (!window.confirm("受信済みの処方箋にある薬名を、変換前として取り込みます(【般】などの印と規格は省きます)。変換後は空のまま入ります。よろしいですか?")) return;
+    setBusy(true);
+    setError("");
+    try {
+      const data = await api("POST", { action: "import_fax" });
+      if (data.names === 0) flash("薬名を読み取り済みの処方箋が、ありませんでした");
+      else flash(`処方箋${data.prescriptions}通から、${data.added}件を追加しました(重複${data.duplicated}件は読み飛ばし)`);
+      await load();
+      if (data.added) setOnlyEmpty(true);
+    } catch (err) {
+      setError(err.message);
+    }
+    setBusy(false);
+  }
+
   async function changeSettings(patch) {
     const next = { ...settings, ...patch };
     setSettings(next);
@@ -142,9 +159,11 @@ export default function DrugMap() {
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return entries;
-    return entries.filter((e) => `${e.before} ${e.after} ${e.note || ""}`.toLowerCase().includes(q));
-  }, [entries, query]);
+    return entries
+      .filter((e) => !onlyEmpty || !e.after)
+      .filter((e) => !q || `${e.before} ${e.after} ${e.note || ""}`.toLowerCase().includes(q));
+  }, [entries, query, onlyEmpty]);
+  const emptyCount = entries.filter((e) => !e.after).length;
 
   return (
     <div style={styles.container}>
@@ -193,9 +212,14 @@ export default function DrugMap() {
 
       <div style={styles.listHeader}>
         <div style={styles.cardTitle}>登録済み({entries.length}件)</div>
-        <button type="button" style={styles.link} onClick={() => setBulkOpen(!bulkOpen)}>
-          {bulkOpen ? "閉じる" : "まとめて追加"}
-        </button>
+        <div style={{ display: "flex", gap: "0.4rem" }}>
+          <button type="button" style={styles.link} onClick={importFromFax} disabled={busy}>
+            処方箋から取り込む
+          </button>
+          <button type="button" style={styles.link} onClick={() => setBulkOpen(!bulkOpen)}>
+            {bulkOpen ? "閉じる" : "まとめて追加"}
+          </button>
+        </div>
       </div>
 
       {bulkOpen && (
@@ -215,6 +239,12 @@ export default function DrugMap() {
         </section>
       )}
 
+      {emptyCount > 0 && (
+        <label style={{ fontSize: "0.85rem", display: "flex", gap: "0.4rem", alignItems: "center" }}>
+          <input type="checkbox" checked={onlyEmpty} onChange={(e) => setOnlyEmpty(e.target.checked)} />
+          変換後が未入力の行だけ見る({emptyCount}件)
+        </label>
+      )}
       <input style={styles.input} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="🔍 検索(変換前・変換後)" />
 
       {loading ? (
@@ -235,7 +265,8 @@ export default function DrugMap() {
                   {["before", "after"].map((key) => (
                     <td key={key} style={styles.td}>
                       <input
-                        style={styles.cell}
+                        style={key === "after" && !cellValue(e, key) ? { ...styles.cell, background: "#fef9c3" } : styles.cell}
+                        placeholder={key === "after" ? "(未入力)" : undefined}
                         value={cellValue(e, key)}
                         maxLength={120}
                         onChange={(ev) => setCell(e, key, ev.target.value)}

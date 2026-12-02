@@ -1,6 +1,6 @@
 import { Redis } from "@upstash/redis";
 import { getSession } from "./_session.js";
-import { drugKey, parseImportText } from "./_drug-utils.js";
+import { cleanForRegister, drugKey, parseImportText } from "./_drug-utils.js";
 import {
   DRUGMAP_HASH,
   DRUGMAP_SETTINGS_KEY,
@@ -16,11 +16,11 @@ const parse = (raw) => (raw ? (typeof raw === "string" ? JSON.parse(raw) : raw) 
 const loadEntries = () => loadEntriesFrom(redis);
 const loadSettings = () => loadSettingsFrom(redis);
 
-function clean(body) {
+function clean(body, allowEmptyAfter = false) {
   const before = String(body.before ?? "").trim();
   const after = String(body.after ?? "").trim();
   if (!before) return { error: "変換前を入力してください" };
-  if (!after) return { error: "変換後を入力してください" };
+  if (!after && !allowEmptyAfter) return { error: "変換後を入力してください" };
   if (before.length > 120 || after.length > 120) return { error: "長すぎます(120文字まで)" };
   return {
     value: {
@@ -59,6 +59,51 @@ export default async function handler(req, res) {
     };
     await redis.set(SETTINGS_KEY, JSON.stringify(next));
     res.status(200).json({ status: "ok", settings: next });
+    return;
+  }
+
+  // 受信済みの処方箋にある薬名を、変換前として取り込む(変換後は空。表で入力する)
+  if (req.method === "POST" && body.action === "import_fax") {
+    const ids = await redis.lrange("fax:queue", 0, -1);
+    let scanned = 0;
+    const names = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      const raw = await redis.mget(...ids.slice(i, i + 100).map((id) => `fax:item:${id}`));
+      for (const rec of raw.map(parse).filter(Boolean)) {
+        const isRx = rec.kind ? rec.kind === "prescription" : rec.is_prescription;
+        if (!isRx) continue; // 処方箋だけ(送付状・広告などは見ない)
+        const before = names.length;
+        for (const lines of Object.values(rec.rx_lines || {})) for (const l of lines || []) if (l?.name) names.push(l.name);
+        for (const rp of rec.extracted?.rps || []) for (const d of rp?.drugs || []) if (d?.name) names.push(d.name);
+        if (names.length > before) scanned += 1;
+      }
+    }
+    const entries = await loadEntries();
+    const have = new Set(entries.map((e) => drugKey(e)));
+    const toWrite = {};
+    let added = 0;
+    let dup = 0;
+    let bad = 0;
+    for (const raw of names) {
+      const before = cleanForRegister(raw);
+      const c = clean({ before, after: "" }, true);
+      if (c.error || before.length < 2) {
+        bad += 1;
+        continue;
+      }
+      const key = drugKey({ before });
+      if (have.has(key)) {
+        dup += 1;
+        continue;
+      }
+      if (entries.length + added >= MAX_ENTRIES) break;
+      have.add(key);
+      const id = newId();
+      toWrite[id] = JSON.stringify({ id, ...c.value, created_at: now, created_by: session.name, updated_at: now, updated_by: session.name });
+      added += 1;
+    }
+    if (added) await redis.hset(HASH, toWrite);
+    res.status(200).json({ status: "ok", added, duplicated: dup, invalid: bad, prescriptions: scanned, names: names.length });
     return;
   }
 
@@ -104,7 +149,7 @@ export default async function handler(req, res) {
   if (req.method === "PUT") {
     const existing = body.id ? parse(await redis.hget(HASH, body.id)) : null;
     if (!existing) return res.status(404).json({ error: "見つかりません" });
-    const c = clean(body);
+    const c = clean(body, true); // 取り込んだ行は、変換後が空のこともある
     if (c.error) return res.status(400).json({ error: c.error });
     const entries = await loadEntries();
     const dup = entries.find((e) => e.id !== existing.id && drugKey(e) === drugKey(c.value));

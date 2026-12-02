@@ -36,7 +36,7 @@ export function matchDrug(entries, name) {
   const n = normalizeDrug(name);
   if (!n) return null;
   for (const e of entries || []) {
-    if (normalizeDrug(e.before) === n) return e;
+    if (e.after && normalizeDrug(e.before) === n) return e; // 変換後が未入力の行は、使わない
   }
   return null;
 }
@@ -64,4 +64,14 @@ export function parseImportText(text) {
     rows.push({ before, after });
   }
   return rows;
+}
+
+// 処方箋の薬名を、変換表の「変換前」として登録する形にする: 【般】などの印・規格(5mgなど)・空白を省く
+export function cleanForRegister(name) {
+  return String(name ?? "")
+    .normalize("NFKC")
+    .replace(TAG, "")
+    .replace(/[\s\u3000]+/g, "")
+    .replace(STRENGTH, "")
+    .trim();
 }
