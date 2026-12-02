@@ -104,6 +104,32 @@ const median = (arr) => {
   return a[Math.floor(a.length / 2)];
 };
 
+// 横に長く続く点線・実線の行(左端から右端近くまで、すき間が小さい)を、白に置き換えた複製を返す
+function stripRules(gray, W, H, cx0, cx1, ry0, ry1) {
+  const out = new Uint8Array(gray);
+  cx1 = Math.max(cx1, Math.floor(0.95 * W)); // 薬名の幅だけでなく、表の右端まで見る(薬名の行そのものを罫線と間違えないため)
+  const span = cx1 - cx0 + 1;
+  const maxGap = Math.max(8, Math.round(0.03 * W));
+  for (let y = ry0; y <= ry1; y++) {
+    let first = -1;
+    let last = -1;
+    let prev = -1;
+    let worst = 0;
+    let n = 0;
+    for (let x = cx0; x <= cx1; x++) {
+      if (gray[y * W + x] < INK_LUMINANCE) {
+        if (first < 0) first = x;
+        else worst = Math.max(worst, x - prev - 1);
+        prev = x;
+        last = x;
+        n++;
+      }
+    }
+    if (first >= 0 && last - first + 1 >= 0.85 * span && worst <= maxGap && n >= 0.2 * span) for (let x = cx0; x <= cx1; x++) out[y * W + x] = 255;
+  }
+  return out;
+}
+
 function assignLinesCore(gray, W, H, drugs, dbg) {
   const fail = (reason) => drugs.map(() => ({ ok: false, reason }));
   if (drugs.length === 0) return [];
@@ -117,6 +143,7 @@ function assignLinesCore(gray, W, H, drugs, dbg) {
 
   const nameX = median(boxes.map((b) => b[0])); // 薬名の頭がそろっている位置
   dbg.nameX = Math.round((nameX / W) * 1000);
+  gray = stripRules(gray, W, H, cx0, cx1, ry0, ry1); // 表の点線・罫線は、文字の行とくっついて行の幅を狂わせるので、除く
   const allBands = findBands(gray, W, H, cx0, cx1, ry0, ry1)
     .map((b) => ({ ...b, h: b.bottom - b.top + 1, center: (b.top + b.bottom) / 2 }))
     .map((b) => ({ ...b, m: measureBand(gray, W, b, nameX, b.bottom - b.top + 1) }))
@@ -296,7 +323,19 @@ async function readOnePage({ doc, srcPage, pageNumber, turn, timeoutMs }) {
   const snaps = assignLines(gray, W, H, drugs);
   const lines = drugs.map((d, i) => {
     const snap = snaps[i];
-    if (!snap.ok) return { name: d.name, ok: false, reason: snap.reason, dbg: snap.dbg };
+    if (!snap.ok) {
+      // 最後の手段: 文字の行が見つからないときは、AIが答えた位置のまま、薬名のすぐ右に書く(重なってもよい)
+      const bh = ((d.box[3] - d.box[1]) * H) / 1000;
+      const bx1 = (d.box[2] * W) / 1000;
+      if (bh >= 8 && bh <= 0.05 * H && bx1 < 0.9 * W) {
+        const fs = bx1 + 0.9 * bh;
+        const fe = 0.96 * W;
+        const baselineB = (d.box[3] * H) / 1000 - 0.12 * bh;
+        const { px, py } = uprightToPdf(fs / W, baselineB / H, rot);
+        return { name: d.name, ok: true, guess: true, turn, px, py, size_pt: Math.round(bh * 0.85 * pxToPt * 100) / 100, free_w_pt: Math.round((fe - fs) * pxToPt * 100) / 100, reason: snap.reason, dbg: snap.dbg };
+      }
+      return { name: d.name, ok: false, reason: snap.reason, dbg: snap.dbg };
+    }
     const baseline = snap.bottom - 0.12 * snap.h; // 文字の下端から、字の下がり分を引いた基準線
     const { px, py } = uprightToPdf(snap.freeStart / W, baseline / H, rot);
     return {

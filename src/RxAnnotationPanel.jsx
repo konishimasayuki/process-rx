@@ -97,7 +97,7 @@ export default function RxAnnotationPanel({ item, onItemUpdated }) {
             {lines.map((l) => (
               <li key={l.key} style={styles.line}>
                 <div style={styles.name}>{l.name}</div>
-                {l.status === "annotated" && <div style={styles.ok}>→ {l.after}</div>}
+                {l.status === "annotated" && <div style={styles.ok}>→ {l.after}{l.guess ? "(位置は推定です。プレビューで確認してください)" : ""}</div>}
                 {l.status === "no_match" &&
                   (adding?.key === l.key ? (
                     <div style={styles.addRow}>
