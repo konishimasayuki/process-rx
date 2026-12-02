@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 
 async function api(method, body) {
@@ -22,11 +22,14 @@ export default function DrugMap() {
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
 
-  const [form, setForm] = useState({ before: "", after: "" });
-  const [editing, setEditing] = useState(null); // { id, before, after, note }
+  const [drafts, setDrafts] = useState({}); // { id: { before, after } } 表で書き換え中の内容
+  const [newRow, setNewRow] = useState({ before: "", after: "" }); // 一番下の、追加用の空の行
+  const [savingId, setSavingId] = useState("");
+  const [badId, setBadId] = useState("");
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkText, setBulkText] = useState("");
   const [busy, setBusy] = useState(false);
+  const newBeforeRef = useRef(null);
 
   async function load() {
     try {
@@ -49,30 +52,51 @@ export default function DrugMap() {
     setTimeout(() => setMessage(""), 4000);
   }
 
-  async function add(e) {
-    e.preventDefault();
-    setBusy(true);
+  const cellValue = (e, key) => (drafts[e.id] ? drafts[e.id][key] : e[key]);
+  const setCell = (e, key, value) => setDrafts((d) => ({ ...d, [e.id]: { before: e.before, after: e.after, ...d[e.id], [key]: value } }));
+
+  // 表の文字を書き換えて、セルから出たとき(Enter・Tab・ほかをタップ)に保存する
+  async function saveCell(e) {
+    const d = drafts[e.id];
+    if (!d) return;
+    const before = d.before.trim();
+    const after = d.after.trim();
+    const done = () => setDrafts((x) => { const n = { ...x }; delete n[e.id]; return n; });
+    if (before === e.before && after === e.after) return done();
+    if (!before || !after) {
+      setBadId(e.id);
+      setError("変換前・変換後は、空にできません(消したいときは、右端の「削除」)");
+      return;
+    }
+    setSavingId(e.id);
     setError("");
+    setBadId("");
     try {
-      await api("POST", form);
-      setForm({ before: "", after: "" });
-      flash("追加しました");
-      await load();
+      const data = await api("PUT", { id: e.id, before, after, note: e.note });
+      setEntries((list) => list.map((x) => (x.id === e.id ? data.entry : x)));
+      done();
     } catch (err) {
+      setBadId(e.id);
       setError(err.message);
     }
-    setBusy(false);
+    setSavingId("");
   }
 
-  async function saveEdit() {
+  // 一番下の空の行に、変換前と変換後の両方を入れたら、追加する
+  async function saveNewRow(viaEnter) {
+    const before = newRow.before.trim();
+    const after = newRow.after.trim();
+    if (!before || !after || busy) return;
     setBusy(true);
     setError("");
     try {
-      await api("PUT", editing);
-      setEditing(null);
-      flash("保存しました");
-      await load();
+      const data = await api("POST", { before, after });
+      setEntries((list) => [...list, data.entry]);
+      setNewRow({ before: "", after: "" });
+      setBadId("");
+      if (viaEnter) setTimeout(() => newBeforeRef.current?.focus(), 0);
     } catch (err) {
+      setBadId("new");
       setError(err.message);
     }
     setBusy(false);
@@ -82,8 +106,8 @@ export default function DrugMap() {
     if (!window.confirm(`「${entry.before}」を削除しますか?`)) return;
     try {
       await api("DELETE", { id: entry.id });
+      setEntries((list) => list.filter((x) => x.id !== entry.id));
       flash("削除しました");
-      await load();
     } catch (err) {
       setError(err.message);
     }
@@ -160,33 +184,9 @@ export default function DrugMap() {
         </div>
       </section>
 
-      <form style={styles.card} onSubmit={add}>
-        <div style={styles.cardTitle}>新しく登録する</div>
-        <label style={styles.label}>
-          変換前(処方箋に印字されている薬名)
-          <input
-            style={styles.input}
-            value={form.before}
-            onChange={(e) => setForm({ ...form, before: e.target.value })}
-            placeholder="例: ベンズブロマロン錠「NIG」"
-            maxLength={120}
-          />
-        </label>
-        <label style={styles.label}>
-          変換後(その右に書き込む文字)
-          <input
-            style={styles.input}
-            value={form.after}
-            onChange={(e) => setForm({ ...form, after: e.target.value })}
-            placeholder="例: トーワ"
-            maxLength={120}
-          />
-        </label>
-        <p style={styles.hint}>薬名が完全に同じときだけ、変換後の文字を書き込みます。【般】などの印、規格(5mg・10mg・0.3%など)、全角・半角、空白の違いは、無視して同じ薬として扱います。メーカー名(「NIG」など)が違う薬には書き込みません。</p>
-        <button type="submit" style={styles.primary} disabled={busy || !form.before.trim() || !form.after.trim()}>
-          追加する
-        </button>
-      </form>
+      <p style={styles.hint}>
+        下の表の文字を直接書き換えると、そのまま保存されます。一番下の空の行に、変換前と変換後を入れると、追加されます。薬名が完全に同じときだけ書き込みます。【般】などの印、規格(5mg・10mgなど)、全角・半角、空白の違いは、無視して同じ薬として扱います。メーカー名(「NIG」など)が違う薬には書き込みません。
+      </p>
 
       {message && <p style={styles.message}>{message}</p>}
       {error && <p style={styles.error}>{error}</p>}
@@ -219,52 +219,72 @@ export default function DrugMap() {
 
       {loading ? (
         <p style={styles.sub}>読み込み中...</p>
-      ) : shown.length === 0 ? (
-        <p style={styles.empty}>{entries.length === 0 ? "まだ登録がありません。上のフォームから追加してください。" : "見つかりません"}</p>
       ) : (
-        <ul style={styles.list}>
-          {shown.map((e) => (
-            <li key={e.id} style={styles.item}>
-              {editing?.id === e.id ? (
-                <div style={styles.editBox}>
-                  <label style={styles.label}>
-                    変換前
-                    <input style={styles.input} value={editing.before} onChange={(ev) => setEditing({ ...editing, before: ev.target.value })} />
-                  </label>
-                  <label style={styles.label}>
-                    変換後
-                    <input style={styles.input} value={editing.after} onChange={(ev) => setEditing({ ...editing, after: ev.target.value })} />
-                  </label>
-                  <div style={styles.row}>
-                    <button type="button" style={styles.primary} onClick={saveEdit} disabled={busy}>
-                      保存
-                    </button>
-                    <button type="button" style={styles.secondary} onClick={() => setEditing(null)}>
-                      やめる
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div style={styles.itemBody}>
-                    <div style={styles.before}>{e.before}</div>
-                    <div style={styles.arrow}>
-                      → <strong>{e.after}</strong>
-                    </div>
-                  </div>
-                  <div style={styles.itemButtons}>
-                    <button type="button" style={styles.small} onClick={() => setEditing({ id: e.id, before: e.before, after: e.after, note: e.note })}>
-                      修正
-                    </button>
-                    <button type="button" style={styles.smallDanger} onClick={() => remove(e)}>
+        <div style={styles.tableWrap}>
+          <table style={styles.table}>
+            <thead>
+              <tr>
+                <th style={styles.th}>変換前(処方箋の薬名)</th>
+                <th style={styles.th}>変換後(書き込む文字)</th>
+                <th style={{ ...styles.th, width: "3.2rem" }}></th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((e) => (
+                <tr key={e.id} style={savingId === e.id ? { background: "#fffbeb" } : badId === e.id ? { background: "#fef2f2" } : undefined}>
+                  {["before", "after"].map((key) => (
+                    <td key={key} style={styles.td}>
+                      <input
+                        style={styles.cell}
+                        value={cellValue(e, key)}
+                        maxLength={120}
+                        onChange={(ev) => setCell(e, key, ev.target.value)}
+                        onBlur={() => saveCell(e)}
+                        onKeyDown={(ev) => ev.key === "Enter" && ev.currentTarget.blur()}
+                      />
+                    </td>
+                  ))}
+                  <td style={{ ...styles.td, textAlign: "center" }}>
+                    <button type="button" style={styles.del} onClick={() => remove(e)} title="この行を削除">
                       削除
                     </button>
-                  </div>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
+                  </td>
+                </tr>
+              ))}
+              <tr style={badId === "new" ? { background: "#fef2f2" } : { background: "#f8fafc" }}>
+                <td style={styles.td}>
+                  <input
+                    ref={newBeforeRef}
+                    style={styles.cell}
+                    value={newRow.before}
+                    maxLength={120}
+                    placeholder="ここに追加(例: ベンズブロマロン錠「NIG」)"
+                    onChange={(ev) => setNewRow({ ...newRow, before: ev.target.value })}
+                    onBlur={() => saveNewRow(false)}
+                    onKeyDown={(ev) => ev.key === "Enter" && ev.currentTarget.blur()}
+                  />
+                </td>
+                <td style={styles.td}>
+                  <input
+                    style={styles.cell}
+                    value={newRow.after}
+                    maxLength={120}
+                    placeholder="例: トーワ"
+                    onChange={(ev) => setNewRow({ ...newRow, after: ev.target.value })}
+                    onBlur={() => saveNewRow(false)}
+                    onKeyDown={(ev) => {
+                      if (ev.key === "Enter") {
+                        ev.preventDefault();
+                        saveNewRow(true);
+                      }
+                    }}
+                  />
+                </td>
+                <td style={styles.td}></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );
@@ -272,7 +292,7 @@ export default function DrugMap() {
 
 const field = { padding: "0.65rem", borderRadius: "8px", border: "1px solid #ccc", fontSize: "1rem", width: "100%", boxSizing: "border-box" };
 const styles = {
-  container: { padding: "1rem", maxWidth: "720px", margin: "0 auto", display: "flex", flexDirection: "column", gap: "0.8rem" },
+  container: { padding: "1rem", maxWidth: "960px", margin: "0 auto", display: "flex", flexDirection: "column", gap: "0.8rem" },
   title: { margin: 0, fontSize: "1.2rem" },
   lead: { margin: 0, fontSize: "0.85rem", color: "#555", lineHeight: 1.6 },
   card: { background: "#fff", borderRadius: "12px", padding: "0.9rem", boxShadow: "0 1px 6px rgba(0,0,0,0.06)", display: "flex", flexDirection: "column", gap: "0.7rem" },
@@ -304,5 +324,11 @@ const styles = {
   smallDanger: { padding: "0.4rem 0.7rem", borderRadius: "6px", border: "1px solid #dc2626", background: "#fff", color: "#dc2626", fontSize: "0.82rem", cursor: "pointer" },
   editBox: { display: "flex", flexDirection: "column", gap: "0.6rem", width: "100%" },
   row: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem" },
+  tableWrap: { overflowX: "auto", background: "#fff", borderRadius: "10px", border: "1px solid #d1d5db" },
+  table: { width: "100%", borderCollapse: "collapse", minWidth: "560px" },
+  th: { textAlign: "left", fontSize: "0.8rem", fontWeight: 700, color: "#374151", background: "#f3f4f6", border: "1px solid #d1d5db", padding: "0.5rem 0.6rem", position: "sticky", top: 0 },
+  td: { border: "1px solid #e5e7eb", padding: 0 },
+  cell: { width: "100%", boxSizing: "border-box", border: "none", background: "transparent", padding: "0.6rem", fontSize: "0.95rem", outline: "none", fontFamily: "inherit" },
+  del: { border: "none", background: "none", color: "#dc2626", fontSize: "0.78rem", cursor: "pointer", padding: "0.4rem" },
   empty: { textAlign: "center", color: "#888", fontSize: "0.9rem", padding: "1rem" },
 };
