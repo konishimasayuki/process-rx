@@ -236,10 +236,6 @@ export default function DrugMap() {
         </div>
       </section>
 
-      <p style={styles.hint}>
-        下の表の文字を直接書き換えると、そのまま保存されます。一番下の空の行に、変換前と変換後を入れると、追加されます。薬名が完全に同じときだけ書き込みます。【般】などの印、規格(5mg・10mgなど)、全角・半角、空白の違いは、無視して同じ薬として扱います。メーカー名(「NIG」など)が違う薬には書き込みません。
-      </p>
-
       {progress && <p style={styles.message}>{progress}</p>}
       {message && <p style={styles.message}>{message}</p>}
       {error && <p style={styles.error}>{error}</p>}
