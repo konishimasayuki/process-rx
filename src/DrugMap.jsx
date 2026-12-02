@@ -26,9 +26,8 @@ export default function DrugMap() {
   const [newRow, setNewRow] = useState({ before: "", after: "" }); // 一番下の、追加用の空の行
   const [savingId, setSavingId] = useState("");
   const [badId, setBadId] = useState("");
-  const [onlyEmpty, setOnlyEmpty] = useState(false); // 変換後が未入力の行だけ見る
-  const [bulkOpen, setBulkOpen] = useState(false);
-  const [bulkText, setBulkText] = useState("");
+  const [filter, setFilter] = useState("all"); // all=すべて / unset=変換未登録(変換後が空)
+  const [sort, setSort] = useState({ key: "before", dir: 1 }); // 列の見出しを押して並べ替え
   const [busy, setBusy] = useState(false);
   const newBeforeRef = useRef(null);
 
@@ -114,70 +113,6 @@ export default function DrugMap() {
     }
   }
 
-  async function importBulk() {
-    setBusy(true);
-    setError("");
-    try {
-      const data = await api("POST", { action: "import", text: bulkText });
-      setBulkText("");
-      setBulkOpen(false);
-      flash(`${data.added}件を追加しました${data.skipped ? `(重複・不正の${data.skipped}件は読み飛ばし)` : ""}`);
-      await load();
-    } catch (err) {
-      setError(err.message);
-    }
-    setBusy(false);
-  }
-
-  const [progress, setProgress] = useState("");
-
-  // 受信済みの処方箋から薬名を取り込む。薬名がまだ読めていない処方箋は、AIでPDFを読んで取り込む
-  async function importFromFax() {
-    if (!window.confirm("受信済みの処方箋にある薬名を、変換前として取り込みます(【般】などの印と規格は省きます)。変換後は空のまま入ります。よろしいですか?")) return;
-    setBusy(true);
-    setError("");
-    let added = 0;
-    let dupl = 0;
-    try {
-      const first = await api("POST", { action: "import_fax" });
-      added += first.added;
-      dupl += first.duplicated;
-      const unread = first.unread_ids || [];
-      let pdfRead = 0;
-      if (unread.length && window.confirm(`薬名がまだ読めていない処方箋が${unread.length}通あります。AIでPDFを読み取って、取り込みますか?(1通あたり数円・1通ずつ読むので、少し時間がかかります。この画面を開いたままにしてください)`)) {
-        let failed = 0;
-        for (let i = 0; i < unread.length; i++) {
-          setProgress(`読み取り中… ${i + 1} / ${unread.length}通`);
-          try {
-            const r = await fetch("/api/fax-annotate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: unread[i], action: "names" }) });
-            const d = await r.json().catch(() => ({}));
-            if (!r.ok) {
-              failed += 1;
-              continue;
-            }
-            pdfRead += 1;
-            if (d.names?.length) {
-              const g = await api("POST", { action: "import_names", names: d.names });
-              added += g.added;
-              dupl += g.duplicated;
-            }
-          } catch {
-            failed += 1;
-          }
-        }
-        setProgress("");
-        flash(`処方箋${first.prescriptions + pdfRead}通から、${added}件を追加しました(重複${dupl}件は読み飛ばし${failed ? `、読み取れなかった処方箋${failed}通` : ""})`);
-      } else if (first.names === 0) flash("薬名を読み取り済みの処方箋が、ありませんでした");
-      else flash(`処方箋${first.prescriptions}通から、${added}件を追加しました(重複${dupl}件は読み飛ばし)`);
-      await load();
-      if (added) setOnlyEmpty(true);
-    } catch (err) {
-      setError(err.message);
-    }
-    setProgress("");
-    setBusy(false);
-  }
-
   async function changeSettings(patch) {
     const next = { ...settings, ...patch };
     setSettings(next);
@@ -192,10 +127,19 @@ export default function DrugMap() {
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return entries
-      .filter((e) => !onlyEmpty || !e.after)
+    const list = entries
+      .filter((e) => filter !== "unset" || !e.after)
       .filter((e) => !q || `${e.before} ${e.after} ${e.note || ""}`.toLowerCase().includes(q));
-  }, [entries, query, onlyEmpty]);
+    // 空の変換後は、昇順のとき一番下に置く
+    return [...list].sort((a, b) => {
+      const x = a[sort.key] || "";
+      const y = b[sort.key] || "";
+      if (!x !== !y) return (x ? -1 : 1) * sort.dir;
+      return x.localeCompare(y, "ja") * sort.dir;
+    });
+  }, [entries, query, filter, sort]);
+  const toggleSort = (key) => setSort((s) => (s.key === key ? { key, dir: -s.dir } : { key, dir: 1 }));
+  const arrow = (key) => (sort.key === key ? (sort.dir === 1 ? " ▲" : " ▼") : " ⇅");
   const emptyCount = entries.filter((e) => !e.after).length;
 
   return (
@@ -236,45 +180,23 @@ export default function DrugMap() {
         </div>
       </section>
 
-      {progress && <p style={styles.message}>{progress}</p>}
       {message && <p style={styles.message}>{message}</p>}
       {error && <p style={styles.error}>{error}</p>}
 
       <div style={styles.listHeader}>
         <div style={styles.cardTitle}>登録済み({entries.length}件)</div>
         <div style={{ display: "flex", gap: "0.4rem" }}>
-          <button type="button" style={styles.link} onClick={importFromFax} disabled={busy}>
-            処方箋から取り込む
-          </button>
-          <button type="button" style={styles.link} onClick={() => setBulkOpen(!bulkOpen)}>
-            {bulkOpen ? "閉じる" : "まとめて追加"}
-          </button>
+          {[
+            ["all", `すべて(${entries.length})`],
+            ["unset", `変換未登録(${emptyCount})`],
+          ].map(([key, label]) => (
+            <button key={key} type="button" style={filter === key ? styles.colorOn : styles.colorOff} onClick={() => setFilter(key)}>
+              {label}
+            </button>
+          ))}
         </div>
       </div>
 
-      {bulkOpen && (
-        <section style={styles.card}>
-          <p style={styles.hint}>
-            1行に1組、「変換前」と「変換後」を、タブ・矢印(→)・カンマのどれかで区切って貼り付けてください。Excelの2列をコピーして貼り付けても使えます。すでに登録済みの薬名は読み飛ばします。
-          </p>
-          <textarea
-            style={{ ...styles.input, minHeight: "8rem", fontFamily: "inherit" }}
-            value={bulkText}
-            onChange={(e) => setBulkText(e.target.value)}
-            placeholder={"アロプリノール錠100mg「ケミファ」→サワイ\nパリエット錠5mg→ラベプラゾールNa「サワイ」"}
-          />
-          <button type="button" style={styles.primary} onClick={importBulk} disabled={busy || !bulkText.trim()}>
-            取り込む
-          </button>
-        </section>
-      )}
-
-      {emptyCount > 0 && (
-        <label style={{ fontSize: "0.85rem", display: "flex", gap: "0.4rem", alignItems: "center" }}>
-          <input type="checkbox" checked={onlyEmpty} onChange={(e) => setOnlyEmpty(e.target.checked)} />
-          変換後が未入力の行だけ見る({emptyCount}件)
-        </label>
-      )}
       <input style={styles.input} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="🔍 検索(変換前・変換後)" />
 
       {loading ? (
@@ -284,8 +206,8 @@ export default function DrugMap() {
           <table style={styles.table}>
             <thead>
               <tr>
-                <th style={styles.th}>変換前(処方箋の薬名)</th>
-                <th style={styles.th}>変換後(書き込む文字)</th>
+                <th style={{ ...styles.th, cursor: "pointer" }} onClick={() => toggleSort("before")}>変換前(処方箋の薬名){arrow("before")}</th>
+                <th style={{ ...styles.th, cursor: "pointer" }} onClick={() => toggleSort("after")}>変換後(書き込む文字){arrow("after")}</th>
                 <th style={{ ...styles.th, width: "3.2rem" }}></th>
               </tr>
             </thead>
