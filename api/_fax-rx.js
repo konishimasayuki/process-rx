@@ -104,7 +104,7 @@ const median = (arr) => {
   return a[Math.floor(a.length / 2)];
 };
 
-export function assignLines(gray, W, H, drugs) {
+function assignLinesCore(gray, W, H, drugs, dbg) {
   const fail = (reason) => drugs.map(() => ({ ok: false, reason }));
   if (drugs.length === 0) return [];
   const boxes = drugs.map((d) => d.box.map((v, i) => (i % 2 === 0 ? (v * W) / 1000 : (v * H) / 1000)));
@@ -116,10 +116,13 @@ export function assignLines(gray, W, H, drugs) {
   if (cx1 - cx0 < 8) return fail("位置が小さすぎます");
 
   const nameX = median(boxes.map((b) => b[0])); // 薬名の頭がそろっている位置
-  const bands = findBands(gray, W, H, cx0, cx1, ry0, ry1)
+  dbg.nameX = Math.round((nameX / W) * 1000);
+  const allBands = findBands(gray, W, H, cx0, cx1, ry0, ry1)
     .map((b) => ({ ...b, h: b.bottom - b.top + 1, center: (b.top + b.bottom) / 2 }))
     .map((b) => ({ ...b, m: measureBand(gray, W, b, nameX, b.bottom - b.top + 1) }))
-    .filter((b) => b.m && Math.abs(b.m.start - nameX) <= 0.05 * W);
+    ;
+  dbg.all = allBands.filter((b) => b.m).map((b) => [Math.round((b.center / H) * 1000), Math.round((b.m.start / W) * 1000), Math.round((b.m.end / W) * 1000)]);
+  const bands = allBands.filter((b) => b.m && Math.abs(b.m.start - nameX) <= 0.05 * W);
   if (bands.length === 0) return fail("その位置に文字の行が見つかりません");
 
   const ems = drugs.map((d) => emWidth(d.name));
@@ -247,6 +250,13 @@ export function assignLines(gray, W, H, drugs) {
   });
 }
 
+// 診断用の情報(位置が決まらなかった理由を調べるため): AIの位置(‰)と、画像から見つけた文字の行(縦位置‰・左端‰・右端‰)
+export function assignLines(gray, W, H, drugs) {
+  const dbg = {};
+  const res = assignLinesCore(gray, W, H, drugs, dbg);
+  return res.map((r, i) => (r.ok ? r : { ...r, dbg: { box: drugs[i].box.map(Math.round), nameX: dbg.nameX, bands: (dbg.all || []).slice(0, 14) } }));
+}
+
 function sanitize(drugs) {
   const out = [];
   for (const d of Array.isArray(drugs) ? drugs : []) {
@@ -286,7 +296,7 @@ async function readOnePage({ doc, srcPage, pageNumber, turn, timeoutMs }) {
   const snaps = assignLines(gray, W, H, drugs);
   const lines = drugs.map((d, i) => {
     const snap = snaps[i];
-    if (!snap.ok) return { name: d.name, ok: false, reason: snap.reason };
+    if (!snap.ok) return { name: d.name, ok: false, reason: snap.reason, dbg: snap.dbg };
     const baseline = snap.bottom - 0.12 * snap.h; // 文字の下端から、字の下がり分を引いた基準線
     const { px, py } = uprightToPdf(snap.freeStart / W, baseline / H, rot);
     return {

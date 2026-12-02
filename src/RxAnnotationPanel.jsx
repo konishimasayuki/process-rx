@@ -124,6 +124,11 @@ export default function RxAnnotationPanel({ item, onItemUpdated }) {
                     </div>
                   ))}
                 {STATUS_TEXT[l.status] && <div style={styles.warnLine}>{STATUS_TEXT[l.status]}{l.status === "no_position" && l.reason ? `(理由: ${l.reason})` : ""}</div>}
+                {l.status === "no_position" && l.dbg && (
+                  <div style={{ fontSize: 11, color: "#9ca3af", wordBreak: "break-all" }}>
+                    診断: AI位置{JSON.stringify(l.dbg.box)} 頭{l.dbg.nameX} 行{JSON.stringify(l.dbg.bands)}
+                  </div>
+                )}
               </li>
             ))}
           </ul>
