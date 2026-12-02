@@ -138,7 +138,7 @@ export function assignLines(gray, W, H, drugs) {
       if (ban && ban[0] === i && ban[1] === j) return Infinity;
       const dist = Math.abs(bands[j].center - (boxes[i][1] + boxes[i][3]) / 2);
       const wErr = Math.abs(bands[j].m.end - bands[j].m.start + 1 - expW(i)) / expW(i);
-      if (dist > 1.5 * posRange || wErr > 0.3) return Infinity;
+      if (dist > 1.5 * posRange || wErr > 0.45) return Infinity;
       return (3 * dist) / posRange + 4 * wErr; // AIの位置は、行をまたぐほどはずれないので、近さを重く見る
     };
     const dp = Array.from({ length: N + 1 }, () => new Array(M + 1).fill(Infinity));
@@ -207,20 +207,43 @@ export function assignLines(gray, W, H, drugs) {
 
   // 「唯一の答えか」の確認: その組み合わせを禁止して計算し直し、ほぼ同じ良さの別の割り当てがあるなら、曖昧なので書かない
   const AMBIGUOUS = 1.2;
-  return drugs.map((d, i) => {
-    const j = best.assign[i];
-    if (j < 0) return { ok: false, reason: "薬名の長さと合う文字の行が見つかりません" };
+  const used = new Set(best.assign.filter((j) => j >= 0));
+  // 「薬の行に書き込める位置」を求める。右に空きが無いときは、すぐ下の行(用法の行など)の、空いているところを探す
+  const place = (j, i) => {
     const b = bands[j];
-    const width = b.m.end - b.m.start + 1;
-    if (Math.abs(width - expW(i)) / expW(i) > 0.18) return { ok: false, reason: "薬名の長さと文字の行の長さが合いません" };
-    // その行を禁止して計算し直し、「別の行に割り当てる」ほぼ同じ良さの答えがあるなら曖昧。
-    // (その薬を割り当てない、という答えは比べない。短い薬名だと、それだけで必ず曖昧になってしまうため)
-    const alt = solve([i, j]);
-    if (alt.assign[i] >= 0 && alt.total - best.total < AMBIGUOUS) return { ok: false, reason: "近い行と見分けがつきません" };
     const freeStart = b.m.end + 0.9 * b.h;
     const freeEnd = (b.m.nextStart ?? 0.96 * W) - 0.5 * b.h;
-    if (freeEnd - freeStart < 3 * b.h) return { ok: false, reason: "右に書き込む空きがありません" };
-    return { ok: true, h: b.h, em, top: b.top, bottom: b.bottom, nameStart: b.m.start, nameEnd: b.m.end, freeStart, freeEnd };
+    if (freeEnd - freeStart >= 3 * b.h) return { ok: true, h: b.h, em, top: b.top, bottom: b.bottom, nameStart: b.m.start, nameEnd: b.m.end, freeStart, freeEnd };
+    const nb = bands[j + 1];
+    if (nb && !used.has(j + 1) && nb.top - b.bottom <= 2 * b.h && (i + 1 >= N || Math.abs(nb.center - (boxes[Math.min(i + 1, N - 1)][1] + boxes[Math.min(i + 1, N - 1)][3]) / 2) > 0.5 * b.h)) {
+      const fs2 = nb.m.end + 0.9 * nb.h;
+      const fe2 = (nb.m.nextStart ?? 0.96 * W) - 0.5 * nb.h;
+      if (fe2 - fs2 >= 3 * b.h) return { ok: true, below: true, h: b.h, em, top: nb.top, bottom: nb.bottom, nameStart: b.m.start, nameEnd: b.m.end, freeStart: fs2, freeEnd: fe2 };
+    }
+    return { ok: false, reason: "右にも、すぐ下の行にも、書き込む空きがありません" };
+  };
+  return drugs.map((d, i) => {
+    let j = best.assign[i];
+    let fallback = false;
+    if (j < 0) {
+      // 順番・長さでは決まらないとき: AIが示した位置の真ん中が、ただ1つの文字の行の中に入っているなら、その行とする
+      const cy = (boxes[i][1] + boxes[i][3]) / 2;
+      const hit = bands.map((b, k) => k).filter((k) => !used.has(k) && cy >= bands[k].top - 0.4 * bands[k].h && cy <= bands[k].bottom + 0.4 * bands[k].h);
+      if (hit.length !== 1) return { ok: false, reason: "薬名の長さと合う文字の行が見つかりません" };
+      j = hit[0];
+      fallback = true;
+      used.add(j);
+    }
+    const b = bands[j];
+    const width = b.m.end - b.m.start + 1;
+    if (!fallback && Math.abs(width - expW(i)) / expW(i) > 0.3) return { ok: false, reason: "薬名の長さと文字の行の長さが合いません" };
+    if (!fallback) {
+      // その行を禁止して計算し直し、「別の行に割り当てる」ほぼ同じ良さの答えがあるなら曖昧。
+      // (その薬を割り当てない、という答えは比べない。短い薬名だと、それだけで必ず曖昧になってしまうため)
+      const alt = solve([i, j]);
+      if (alt.assign[i] >= 0 && alt.total - best.total < AMBIGUOUS) return { ok: false, reason: "近い行と見分けがつきません" };
+    }
+    return place(j, i);
   });
 }
 
