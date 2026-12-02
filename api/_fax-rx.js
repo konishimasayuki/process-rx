@@ -130,15 +130,16 @@ function stripRules(gray, W, H, cx0, cx1, ry0, ry1) {
   return out;
 }
 
-function assignLinesCore(gray, W, H, drugs, dbg) {
+function assignLinesCore(gray, W, H, drugs, dbg, wide = false) {
   const fail = (reason) => drugs.map(() => ({ ok: false, reason }));
   if (drugs.length === 0) return [];
   const boxes = drugs.map((d) => d.box.map((v, i) => (i % 2 === 0 ? (v * W) / 1000 : (v * H) / 1000)));
   const tol = 0.06 * H; // 薬の行を探す範囲(AIの位置の前後)
   const cx0 = clamp(Math.floor(Math.min(...boxes.map((b) => b[0])) - 6), 0, W - 1);
   const cx1 = clamp(Math.ceil(Math.max(...boxes.map((b) => b[2])) + 6), 0, W - 1);
-  const ry0 = clamp(Math.floor(Math.min(...boxes.map((b) => b[1])) - tol), 0, H - 1);
-  const ry1 = clamp(Math.ceil(Math.max(...boxes.map((b) => b[3])) + tol), 0, H - 1);
+  // wide: AIの縦の位置が大きくずれているときのために、ページ全体から探す(縦の位置は使わず、順番と薬名の長さで決める)
+  const ry0 = wide ? 0 : clamp(Math.floor(Math.min(...boxes.map((b) => b[1])) - tol), 0, H - 1);
+  const ry1 = wide ? H - 1 : clamp(Math.ceil(Math.max(...boxes.map((b) => b[3])) + tol), 0, H - 1);
   if (cx1 - cx0 < 8) return fail("位置が小さすぎます");
 
   const nameX = median(boxes.map((b) => b[0])); // 薬名の頭がそろっている位置
@@ -158,17 +159,20 @@ function assignLinesCore(gray, W, H, drugs, dbg) {
   const expW = (i) => (ems[i] + kk * nch[i]) * em;
   const N = drugs.length;
   const M = bands.length;
-  const posRange = 0.06 * H; // AIの位置はおおまかなので、広く見る(主な手がかりは、順番と薬名の長さ)
+  const posRange = (wide ? 0.03 : 0.06) * H; // AIの位置はおおまかなので、広く見る(主な手がかりは、順番と薬名の長さ)
   const SKIP = 2.5; // 割り当てない薬の罰
   let em = median(bands.map((b) => b.h)) * 1.1; // 文字の大きさの初期値(行の高さから)
 
   // 薬の順番と行の順番を保ったまま、全体でいちばん良い割り当てを選ぶ(ban: 禁止する組み合わせ)
+  // wide のとき: AIの縦の位置は、「実際の位置 = a + s × AIの位置」のように、倍率と平行移動でずれていると考え、a と s も一緒に探す
+  let mapA = 0;
+  let mapS = 1;
   const solve = (ban) => {
     const cost = (i, j) => {
       if (ban && ban[0] === i && ban[1] === j) return Infinity;
-      const dist = Math.abs(bands[j].center - (boxes[i][1] + boxes[i][3]) / 2);
+      const dist = Math.abs(bands[j].center - (mapA + mapS * ((boxes[i][1] + boxes[i][3]) / 2)));
       const wErr = Math.abs(bands[j].m.end - bands[j].m.start + 1 - expW(i)) / expW(i);
-      if (dist > 1.5 * posRange || wErr > 0.45) return Infinity;
+      if (dist > 1.5 * posRange || wErr > (wide ? 0.22 : 0.45)) return Infinity;
       return (3 * dist) / posRange + 4 * wErr; // AIの位置は、行をまたぐほどはずれないので、近さを重く見る
     };
     const dp = Array.from({ length: N + 1 }, () => new Array(M + 1).fill(Infinity));
@@ -209,22 +213,44 @@ function assignLinesCore(gray, W, H, drugs, dbg) {
   // 文字の大きさ(薬名1文字ぶんの幅)の初期値が合っていないと、全部の行が候補から外れてしまう(字間が広い・文字が横長/縦長の印字など)。
   // そこで、「AIの囲んだ幅」と「各行の長さ」から、いろいろな大きさを試して、いちばん良く当てはまるものを選ぶ
   let best = null;
-  for (const k of [0, 0.1, 0.2, 0.3, 0.45, 0.6]) {
-    const cands = new Set([Math.round(em)]);
-    for (let i = 0; i < N; i++) {
-      cands.add(Math.round((boxes[i][2] - boxes[i][0]) / (ems[i] + k * nch[i])));
-      for (let j = 0; j < M; j++) {
-        if (Math.abs(bands[j].center - (boxes[i][1] + boxes[i][3]) / 2) <= posRange) cands.add(Math.round((bands[j].m.end - bands[j].m.start + 1) / (ems[i] + k * nch[i])));
+  const models = [];
+  if (wide) {
+    if (N < 2) return fail("ページ全体からの探索には、薬が2つ以上必要です");
+    const yc0 = (boxes[0][1] + boxes[0][3]) / 2;
+    const seen = new Set();
+    for (let sv = 0.5; sv <= 1.61; sv += 0.05) {
+      for (let j0 = 0; j0 < M; j0++) {
+        const a = bands[j0].center - sv * yc0;
+        const key = `${sv.toFixed(2)}:${Math.round(a / 8)}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          models.push([a, sv]);
+        }
       }
     }
-    for (const c of cands) {
-      if (!(c >= 6)) continue;
-      em = c;
-      kk = k;
-      const r = solve(null);
-      if (!best || r.total < best.total - 1e-9) best = { ...r, em: c, k };
+  } else models.push([0, 1]);
+  for (const [ma, ms] of models) {
+    mapA = ma;
+    mapS = ms;
+    for (const k of [0, 0.1, 0.2, 0.3, 0.45, 0.6]) {
+      const cands = new Set([Math.round(em)]);
+      for (let i = 0; i < N; i++) {
+        cands.add(Math.round((boxes[i][2] - boxes[i][0]) / (ems[i] + k * nch[i])));
+        for (let j = 0; j < M; j++) {
+          if (Math.abs(bands[j].center - (mapA + mapS * ((boxes[i][1] + boxes[i][3]) / 2))) <= posRange) cands.add(Math.round((bands[j].m.end - bands[j].m.start + 1) / (ems[i] + k * nch[i])));
+        }
+      }
+      for (const c of cands) {
+        if (!(c >= 6)) continue;
+        em = c;
+        kk = k;
+        const r = solve(null);
+        if (!best || r.total < best.total - 1e-9) best = { ...r, em: c, k, a: ma, s: ms };
+      }
     }
   }
+  mapA = best.a;
+  mapS = best.s;
   em = best.em;
   kk = best.k;
   for (let round = 0; round < 2; round++) {
@@ -257,7 +283,7 @@ function assignLinesCore(gray, W, H, drugs, dbg) {
     let fallback = false;
     if (j < 0) {
       // 順番・長さでは決まらないとき: AIが示した位置の真ん中が、ただ1つの文字の行の中に入っているなら、その行とする
-      const cy = (boxes[i][1] + boxes[i][3]) / 2;
+      const cy = wide ? -1e9 : (boxes[i][1] + boxes[i][3]) / 2;
       const hit = bands.map((b, k) => k).filter((k) => !used.has(k) && cy >= bands[k].top - 0.4 * bands[k].h && cy <= bands[k].bottom + 0.4 * bands[k].h);
       if (hit.length !== 1) return { ok: false, reason: "薬名の長さと合う文字の行が見つかりません" };
       j = hit[0];
@@ -281,7 +307,19 @@ function assignLinesCore(gray, W, H, drugs, dbg) {
 export function assignLines(gray, W, H, drugs) {
   const dbg = {};
   const res = assignLinesCore(gray, W, H, drugs, dbg);
-  return res.map((r, i) => (r.ok ? r : { ...r, dbg: { box: drugs[i].box.map(Math.round), nameX: dbg.nameX, bands: (dbg.all || []).slice(0, 14) } }));
+  // AIの縦の位置は、倍率や平行移動でずれていることがある。ページ全体から、ずれ方も一緒に探した結果を優先し、
+  // それで決まらなかった薬だけ、AIの位置のまわりを探した結果を使う
+  const res2 = assignLinesCore(gray, W, H, drugs, {}, true);
+  const merged = res.map((r, i) => (res2[i].ok ? { ...res2[i], wide: true } : r));
+  // 同じ行に2つの薬を割り当てるのはおかしいので、そのような薬は書かない
+  const seen = new Map();
+  merged.forEach((r, i) => {
+    if (!r.ok) return;
+    const key = Math.round(r.top);
+    seen.set(key, [...(seen.get(key) || []), i]);
+  });
+  for (const idx of seen.values()) if (idx.length > 1) for (const i of idx) merged[i] = { ok: false, reason: "同じ行に複数の薬が当てはまりました" };
+  return merged.map((r, i) => (r.ok ? r : { ...r, dbg: { box: drugs[i].box.map(Math.round), nameX: dbg.nameX, bands: (dbg.all || []).slice(0, 14) } }));
 }
 
 function sanitize(drugs) {
@@ -332,7 +370,7 @@ async function readOnePage({ doc, srcPage, pageNumber, turn, timeoutMs }) {
         const fe = 0.96 * W;
         const baselineB = (d.box[3] * H) / 1000 - 0.12 * bh;
         const { px, py } = uprightToPdf(fs / W, baselineB / H, rot);
-        return { name: d.name, ok: true, guess: true, turn, px, py, size_pt: Math.round(bh * 0.85 * pxToPt * 100) / 100, free_w_pt: Math.round((fe - fs) * pxToPt * 100) / 100, reason: snap.reason, dbg: snap.dbg };
+        return { name: d.name, ok: true, guess: true, turn, px, py, size_pt: Math.round(bh * 0.6 * pxToPt * 100) / 100, free_w_pt: Math.round((fe - fs) * pxToPt * 100) / 100, reason: snap.reason, dbg: snap.dbg };
       }
       return { name: d.name, ok: false, reason: snap.reason, dbg: snap.dbg };
     }
@@ -345,7 +383,7 @@ async function readOnePage({ doc, srcPage, pageNumber, turn, timeoutMs }) {
       px,
       py,
       // 文字の大きさは、ページ全体の薬名の文字の大きさ(そろえる)。行の高さだけでは、かなだけの行で小さくなる
-      size_pt: Math.round(snap.em * 0.95 * pxToPt * 100) / 100,
+      size_pt: Math.round(snap.em * 0.67 * pxToPt * 100) / 100,
       free_w_pt: Math.round((snap.freeEnd - snap.freeStart) * pxToPt * 100) / 100,
     };
   });
