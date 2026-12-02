@@ -123,7 +123,7 @@ export default function RxAnnotationPanel({ item, onItemUpdated }) {
                       </button>
                     </div>
                   ))}
-                {STATUS_TEXT[l.status] && <div style={styles.warnLine}>{STATUS_TEXT[l.status]}</div>}
+                {STATUS_TEXT[l.status] && <div style={styles.warnLine}>{STATUS_TEXT[l.status]}{l.status === "no_position" && l.reason ? `(理由: ${l.reason})` : ""}</div>}
               </li>
             ))}
           </ul>
