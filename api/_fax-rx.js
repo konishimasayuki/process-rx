@@ -70,7 +70,7 @@ function findBands(gray, W, H, cx0, cx1, ry0, ry1) {
 
 // 行の中で、左端(薬名の頭)から横につながっている文字の範囲と、そのあとの空きを求める
 function measureBand(gray, W, band, nameX, h) {
-  const gapMax = Math.max(10, 1.3 * h);
+  const gapMax = Math.max(14, 2.2 * h); // 【般】の後ろや字間が広い印字でも、薬名を1つのかたまりとして測る
   const runs = [];
   let run = null;
   let colGap = 0;
@@ -123,6 +123,9 @@ export function assignLines(gray, W, H, drugs) {
   if (bands.length === 0) return fail("その位置に文字の行が見つかりません");
 
   const ems = drugs.map((d) => emWidth(d.name));
+  const nch = drugs.map((d) => [...String(d.name)].length);
+  let kk = 0; // 字間(0=つめて印字、大きいほど字の間が広い)
+  const expW = (i) => (ems[i] + kk * nch[i]) * em;
   const N = drugs.length;
   const M = bands.length;
   const posRange = 0.06 * H; // AIの位置はおおまかなので、広く見る(主な手がかりは、順番と薬名の長さ)
@@ -134,7 +137,7 @@ export function assignLines(gray, W, H, drugs) {
     const cost = (i, j) => {
       if (ban && ban[0] === i && ban[1] === j) return Infinity;
       const dist = Math.abs(bands[j].center - (boxes[i][1] + boxes[i][3]) / 2);
-      const wErr = Math.abs(bands[j].m.end - bands[j].m.start + 1 - ems[i] * em) / (ems[i] * em);
+      const wErr = Math.abs(bands[j].m.end - bands[j].m.start + 1 - expW(i)) / expW(i);
       if (dist > 1.5 * posRange || wErr > 0.3) return Infinity;
       return (3 * dist) / posRange + 4 * wErr; // AIの位置は、行をまたぐほどはずれないので、近さを重く見る
     };
@@ -173,10 +176,30 @@ export function assignLines(gray, W, H, drugs) {
     return { total: dp[N][M], assign };
   };
 
-  let best = solve(null);
+  // 文字の大きさ(薬名1文字ぶんの幅)の初期値が合っていないと、全部の行が候補から外れてしまう(字間が広い・文字が横長/縦長の印字など)。
+  // そこで、「AIの囲んだ幅」と「各行の長さ」から、いろいろな大きさを試して、いちばん良く当てはまるものを選ぶ
+  let best = null;
+  for (const k of [0, 0.1, 0.2, 0.3, 0.45, 0.6]) {
+    const cands = new Set([Math.round(em)]);
+    for (let i = 0; i < N; i++) {
+      cands.add(Math.round((boxes[i][2] - boxes[i][0]) / (ems[i] + k * nch[i])));
+      for (let j = 0; j < M; j++) {
+        if (Math.abs(bands[j].center - (boxes[i][1] + boxes[i][3]) / 2) <= posRange) cands.add(Math.round((bands[j].m.end - bands[j].m.start + 1) / (ems[i] + k * nch[i])));
+      }
+    }
+    for (const c of cands) {
+      if (!(c >= 6)) continue;
+      em = c;
+      kk = k;
+      const r = solve(null);
+      if (!best || r.total < best.total - 1e-9) best = { ...r, em: c, k };
+    }
+  }
+  em = best.em;
+  kk = best.k;
   for (let round = 0; round < 2; round++) {
     // 割り当てた組み合わせから、実際の文字の大きさを求め直して、もう一度
-    const sizes = best.assign.map((j, i) => (j >= 0 ? (bands[j].m.end - bands[j].m.start + 1) / ems[i] : null)).filter((v) => v);
+    const sizes = best.assign.map((j, i) => (j >= 0 ? (bands[j].m.end - bands[j].m.start + 1) / (ems[i] + kk * nch[i]) : null)).filter((v) => v);
     if (sizes.length < 2) break;
     em = median(sizes);
     best = solve(null);
@@ -189,7 +212,7 @@ export function assignLines(gray, W, H, drugs) {
     if (j < 0) return { ok: false, reason: "薬名の長さと合う文字の行が見つかりません" };
     const b = bands[j];
     const width = b.m.end - b.m.start + 1;
-    if (Math.abs(width - ems[i] * em) / (ems[i] * em) > 0.18) return { ok: false, reason: "薬名の長さと文字の行の長さが合いません" };
+    if (Math.abs(width - expW(i)) / expW(i) > 0.18) return { ok: false, reason: "薬名の長さと文字の行の長さが合いません" };
     // その行を禁止して計算し直し、「別の行に割り当てる」ほぼ同じ良さの答えがあるなら曖昧。
     // (その薬を割り当てない、という答えは比べない。短い薬名だと、それだけで必ず曖昧になってしまうため)
     const alt = solve([i, j]);
