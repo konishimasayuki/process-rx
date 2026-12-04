@@ -29,7 +29,7 @@ from pathlib import Path
 import requests
 
 APP_TITLE = "process-rx FAX取込"
-AGENT_VERSION = "1.5.0"
+AGENT_VERSION = "1.5.1"
 API_BASE = "https://process-rx.vercel.app"
 DEFAULT_FAX_FOLDER = r"\\192.168.11.1\シェアード\fax"
 POLL_INTERVAL_SECONDS = 15  # 画面の設定・依頼を確認する間隔
@@ -473,6 +473,16 @@ def process_file(pdf_path: Path, config: dict, settings: dict, state: dict, size
     day_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%H%M%S")
 
+    # 古いFAX(更新から3時間以上たったファイル)や、すでにサーバーに取り込まれているFAX(重複)は、自動では印刷しない
+    # (新しいパソコンに入れ替えたときなどに、過去の処方箋を印刷してしまわないため。必要なときは画面の「印刷」から)
+    try:
+        stale = time.time() - pdf_path.stat().st_mtime > 3 * 3600
+    except OSError:
+        stale = False
+    already = data.get("status") == "duplicate"
+    if stale or already:
+        logger.info("自動印刷しません(%s): %s", "古いFAX" if stale else "取込済みのFAX", pdf_path.name)
+
     printed_count = 0
     for index, item in enumerate(items, start=1):
         if not item.get("has_pdf", True):
@@ -490,7 +500,7 @@ def process_file(pdf_path: Path, config: dict, settings: dict, state: dict, size
         # 自動印刷は広告以外(処方箋・送付状)。広告は保存だけ。手動の印刷は画面の「印刷」から
         if not should_auto_print(item):
             continue
-        if not settings.get("auto_print") or item["id"] in state["printed"]:
+        if stale or already or not settings.get("auto_print") or item["id"] in state["printed"]:
             continue
         if print_pdf(out_path, settings):
             state["printed"].add(item["id"])
