@@ -29,7 +29,7 @@ from pathlib import Path
 import requests
 
 APP_TITLE = "process-rx FAX取込"
-AGENT_VERSION = "1.5.1"
+AGENT_VERSION = "1.5.2"
 API_BASE = "https://process-rx.vercel.app"
 DEFAULT_FAX_FOLDER = r"\\192.168.11.1\シェアード\fax"
 POLL_INTERVAL_SECONDS = 15  # 画面の設定・依頼を確認する間隔
@@ -473,10 +473,10 @@ def process_file(pdf_path: Path, config: dict, settings: dict, state: dict, size
     day_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%H%M%S")
 
-    # 古いFAX(更新から3時間以上たったファイル)や、すでにサーバーに取り込まれているFAX(重複)は、自動では印刷しない
+    # 古いFAX(更新から7日以上たったファイル。夜間・休日・連休に届いたFAXは、起動後に印刷する)や、すでにサーバーに取り込まれているFAX(重複)は、自動では印刷しない
     # (新しいパソコンに入れ替えたときなどに、過去の処方箋を印刷してしまわないため。必要なときは画面の「印刷」から)
     try:
-        stale = time.time() - pdf_path.stat().st_mtime > 3 * 3600
+        stale = time.time() - pdf_path.stat().st_mtime > 7 * 24 * 3600
     except OSError:
         stale = False
     already = data.get("status") == "duplicate"
