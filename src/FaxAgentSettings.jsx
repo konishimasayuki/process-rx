@@ -16,10 +16,35 @@ export default function FaxAgentSettings() {
   const [logOpen, setLogOpen] = useState(false);
   const [logs, setLogs] = useState(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
+  const [copied, setCopied] = useState("");
 
   async function loadLogs() {
     const res = await fetch("/api/fax-agent?logs=1&hours=12");
     if (res.ok) setLogs((await res.json()).logs || []);
+  }
+
+  function logText(list) {
+    return list
+      .map((x) => `${new Date(x.t).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" })} [${x.l}] ${x.m}`)
+      .join("\n");
+  }
+
+  async function copyLogs(list) {
+    const text = logText(list);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); } catch { /* ignore */ }
+      document.body.removeChild(ta);
+    }
+    setCopied(`${list.length}行をコピーしました`);
+    setTimeout(() => setCopied(""), 2500);
   }
 
   useEffect(() => {
@@ -123,9 +148,19 @@ export default function FaxAgentSettings() {
                 <input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} />
                 エラー・警告だけ
               </label>
-              <button type="button" style={styles.logReload} onClick={loadLogs}>
-                更新
-              </button>
+              <span style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
+                {copied && <span style={{ fontSize: "0.75rem", color: "#047857" }}>{copied}</span>}
+                <button
+                  type="button"
+                  style={styles.logReload}
+                  onClick={() => copyLogs((logs || []).filter((x) => !onlyProblems || x.l !== "I").slice().reverse())}
+                >
+                  コピー
+                </button>
+                <button type="button" style={styles.logReload} onClick={loadLogs}>
+                  更新
+                </button>
+              </span>
             </div>
             {logs === null ? (
               <p style={styles.logEmpty}>読み込み中...</p>
@@ -167,7 +202,7 @@ const styles = {
   logToggle: { border: "none", background: "none", fontSize: "0.9rem", fontWeight: 600, cursor: "pointer", padding: "0.2rem 0", color: "#111" },
   logBar: { display: "flex", justifyContent: "space-between", alignItems: "center", margin: "0.4rem 0" },
   logReload: { border: "1px solid #d1d5db", background: "#fff", borderRadius: "6px", fontSize: "0.8rem", padding: "0.25rem 0.7rem", cursor: "pointer" },
-  logBox: { maxHeight: "22rem", overflowY: "auto", background: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: "6px", padding: "0.5rem", fontSize: "0.72rem", lineHeight: 1.5, fontFamily: "ui-monospace, Menlo, Consolas, monospace", wordBreak: "break-all" },
+  logBox: { maxHeight: "22rem", overflowY: "auto", background: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: "6px", padding: "0.5rem", fontSize: "0.72rem", lineHeight: 1.5, fontFamily: "ui-monospace, Menlo, Consolas, monospace", wordBreak: "break-all", userSelect: "text" },
   logEmpty: { fontSize: "0.8rem", color: "#6b7280" },
   section: {
     background: "#fff",
