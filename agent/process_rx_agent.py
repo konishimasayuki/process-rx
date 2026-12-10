@@ -29,7 +29,7 @@ from pathlib import Path
 import requests
 
 APP_TITLE = "process-rx FAX取込"
-AGENT_VERSION = "1.5.2"
+AGENT_VERSION = "1.5.3"
 API_BASE = "https://process-rx.vercel.app"
 DEFAULT_FAX_FOLDER = r"\\192.168.11.1\シェアード\fax"
 POLL_INTERVAL_SECONDS = 15  # 画面の設定・依頼を確認する間隔
@@ -224,6 +224,7 @@ def load_state():
                 "attempts": dict(data.get("attempts", {})),
                 "folder": data.get("folder"),
                 "handled_commands": list(data.get("handled_commands", [])),
+                "tried": list(data.get("tried", [])),
                 "command_results": dict(data.get("command_results", {})),
             }
         except (json.JSONDecodeError, OSError):
@@ -238,6 +239,7 @@ def save_state(state: dict) -> None:
         "attempts": state["attempts"],
         "folder": state.get("folder"),
         "handled_commands": state.get("handled_commands", [])[-20:],
+        "tried": state.get("tried", [])[-200:],
         "command_results": state.get("command_results", {}),
     }
     state_path().write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -450,6 +452,12 @@ def process_file(pdf_path: Path, config: dict, settings: dict, state: dict, size
     # 何回目の送信かをサーバーに伝える(読み取りに何度も失敗したFAXは、サーバー側で要確認として取り込む)
     attempt = state["attempts"].get(pdf_path.name, 0) + 1
     logger.info("新しいFAX: %s%s", pdf_path.name, f"(再送{attempt}回目)" if attempt > 1 else "")
+    # このパソコンが送ろうとしたファイルを覚えておく(通信が切れて再送したとき、サーバーが「取込済み」と返しても、印刷できるように)
+    tried = state.setdefault("tried", [])
+    was_mine = pdf_path.name in tried
+    if not was_mine:
+        tried.append(pdf_path.name)
+        save_state(state)
     sent_at = time.time()
     res = upload(pdf_path, config, {"attempt": attempt, "defer_extract": True})
 
@@ -479,7 +487,7 @@ def process_file(pdf_path: Path, config: dict, settings: dict, state: dict, size
         stale = time.time() - pdf_path.stat().st_mtime > 7 * 24 * 3600
     except OSError:
         stale = False
-    already = data.get("status") == "duplicate"
+    already = data.get("status") == "duplicate" and not was_mine  # 他のパソコンが取り込み済みのFAXだけ、印刷しない
     if stale or already:
         logger.info("自動印刷しません(%s): %s", "古いFAX" if stale else "取込済みのFAX", pdf_path.name)
 
