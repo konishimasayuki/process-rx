@@ -7,6 +7,7 @@ export const DEFAULT_AGENT_SETTINGS = {
   fax_folder: "\\\\192.168.11.1\\シェアード\\fax",
   auto_print: true,
   printer: "",
+  auto_update: true, // アプリを新しい版に自動で入れ替える
 };
 
 const IMPORT_COUNTS = [5, 10, 20, 50];
@@ -177,12 +178,13 @@ export default async function handler(req, res) {
       return;
     }
 
-    const { fax_folder, auto_print, printer } = body;
+    const { fax_folder, auto_print, printer, auto_update } = body;
     const current = await getSettings();
     const next = {
       fax_folder: fax_folder !== undefined ? String(fax_folder).trim() : current.fax_folder,
       auto_print: auto_print !== undefined ? !!auto_print : current.auto_print,
       printer: printer !== undefined ? String(printer).trim() : current.printer,
+      auto_update: auto_update !== undefined ? !!auto_update : current.auto_update !== false,
     };
     if (!next.fax_folder) {
       res.status(400).json({ error: "FAXフォルダを入力してください" });

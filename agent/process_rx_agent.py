@@ -12,6 +12,7 @@ FAXフォルダ・自動印刷のオン/オフ・プリンタは process-rx の�
 """
 
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -29,7 +30,7 @@ from pathlib import Path
 import requests
 
 APP_TITLE = "process-rx FAX取込"
-AGENT_VERSION = "1.5.4"
+AGENT_VERSION = "1.6.0"
 API_BASE = "https://process-rx.vercel.app"
 DEFAULT_FAX_FOLDER = r"\\192.168.11.1\シェアード\fax"
 POLL_INTERVAL_SECONDS = 15  # 画面の設定・依頼を確認する間隔
@@ -338,7 +339,7 @@ def print_pdf(pdf_path: Path, settings: dict) -> bool:
 
 # ---------- サーバーの設定(画面で変更) ----------
 
-DEFAULT_SETTINGS = {"fax_folder": DEFAULT_FAX_FOLDER, "auto_print": True, "printer": ""}
+DEFAULT_SETTINGS = {"fax_folder": DEFAULT_FAX_FOLDER, "auto_print": True, "printer": "", "auto_update": True}
 
 
 _pdf_count = None  # FAXフォルダ内のPDFの数(画面に表示するため、設定の取得時に送る)
@@ -375,6 +376,76 @@ def fetch_server(config: dict):
     except requests.RequestException as err:
         logger.warning("設定の取得に失敗しました(前回の設定で続行): %s", err)
     return {**DEFAULT_SETTINGS, **config.get("server_settings", {})}, None
+
+
+# ---------- 自動更新 ----------
+
+UPDATE_CHECK_SECONDS = 600  # 新しい版があるか確認する間隔
+_last_update_check = 0.0
+
+
+def parse_version(text: str):
+    return tuple(int(x) for x in str(text).strip().split("."))
+
+
+def check_update(config: dict, settings: dict) -> None:
+    """サイトに新しい版のアプリがあれば、ダウンロードして入れ替え、自分で再起動する(処理の合間だけ確認する)"""
+    global _last_update_check
+    if not getattr(sys, "frozen", False) or os.name != "nt":
+        return
+    if not settings.get("auto_update", True) or time.time() - _last_update_check < UPDATE_CHECK_SECONDS:
+        return
+    _last_update_check = time.time()
+    try:
+        info = requests.get(f"{config['api_base']}/downloads/agent-version.json", timeout=20).json()
+        if parse_version(info["version"]) <= parse_version(AGENT_VERSION):
+            return
+        logger.info("新しい版(ver %s)があります。ダウンロードして更新します(今: ver %s)", info["version"], AGENT_VERSION)
+        current = Path(sys.executable).resolve()
+        new_path = current.with_name("process-rx-agent.new.exe")
+        old_path = current.with_name("process-rx-agent.old.exe")
+        digest = hashlib.sha256()
+        size = 0
+        with requests.get(f"{config['api_base']}/downloads/process-rx-agent.exe", stream=True, timeout=120) as res:
+            res.raise_for_status()
+            with open(new_path, "wb") as f:
+                for chunk in res.iter_content(1024 * 256):
+                    f.write(chunk)
+                    digest.update(chunk)
+                    size += len(chunk)
+        if digest.hexdigest() != info.get("sha256") or size < 1_000_000:
+            logger.error("更新用のファイルが正しくありません(ダウンロードが途中で切れたか、作り直し中です)。あとでやり直します")
+            new_path.unlink(missing_ok=True)
+            return
+        bat = current.with_name("process-rx-update.bat")
+        content = (
+            "@echo off\r\n"
+            "set n=0\r\n"
+            "ping -n 4 127.0.0.1 >nul\r\n"
+            ":wait\r\n"
+            f'move /y "{current}" "{old_path}" >nul 2>&1\r\n'
+            "if not errorlevel 1 goto done\r\n"
+            "set /a n+=1\r\n"
+            "if %n% gtr 30 exit /b 1\r\n"
+            "ping -n 3 127.0.0.1 >nul\r\n"
+            "goto wait\r\n"
+            ":done\r\n"
+            f'move /y "{new_path}" "{current}" >nul\r\n'
+            f'start "" "{current}"\r\n'
+            "exit /b 0\r\n"
+        )
+        try:
+            content.encode("mbcs")
+            encoding = "mbcs"
+        except (LookupError, UnicodeEncodeError):
+            encoding = "cp932"
+        bat.write_text(content, encoding=encoding, errors="replace")
+        logger.info("ver %s をダウンロードしました。入れ替えて再起動します(数秒で、新しい黒い画面が開きます)", info["version"])
+        flush_logs(config)
+        subprocess.Popen(["cmd", "/c", str(bat)], cwd=str(current.parent), creationflags=0x08000000)  # CREATE_NO_WINDOW
+        os._exit(0)
+    except (requests.RequestException, ValueError, KeyError, OSError) as err:
+        logger.warning("更新の確認に失敗しました(あとで再試行します): %s", err)
 
 
 def fetch_settings(config: dict) -> dict:
@@ -819,6 +890,7 @@ def main() -> None:
             if command:
                 handle_command(command, config, settings, state)
                 command = None
+            check_update(config, settings)
         except Exception as err:  # noqa: BLE001 常駐を止めないため
             logger.exception("予期しないエラー: %s", err)
         time.sleep(SCAN_INTERVAL_SECONDS)

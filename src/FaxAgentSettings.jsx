@@ -96,6 +96,15 @@ export default function FaxAgentSettings() {
             </label>
           )}
 
+          <label style={styles.toggleRow}>
+            <input
+              type="checkbox"
+              checked={form.auto_update !== false}
+              onChange={(e) => setForm({ ...form, auto_update: e.target.checked })}
+            />
+            アプリを新しい版に自動で更新する
+          </label>
+
           {message && <p style={styles.message}>{message}</p>}
           <button style={styles.button} type="submit" disabled={saving}>
             {saving ? "保存中..." : "保存"}

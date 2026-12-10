@@ -35,7 +35,10 @@ jobs:
           Copy-Item dist/process-rx-agent.exe public/downloads/process-rx-agent.exe -Force
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/downloads/process-rx-agent.exe
+          $ver = (Select-String -Path agent/process_rx_agent.py -Pattern '^AGENT_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          $sha = (Get-FileHash -Algorithm SHA256 public/downloads/process-rx-agent.exe).Hash.ToLower()
+          '{"version":"' + $ver + '","sha256":"' + $sha + '"}' | Set-Content -Encoding ascii -NoNewline public/downloads/agent-version.json
+          git add public/downloads/process-rx-agent.exe public/downloads/agent-version.json
           git commit -m "FAX取込アプリ(exe)を更新"
           git pull --rebase origin main
           git push origin main
