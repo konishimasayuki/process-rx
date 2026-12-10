@@ -29,7 +29,7 @@ from pathlib import Path
 import requests
 
 APP_TITLE = "process-rx FAX取込"
-AGENT_VERSION = "1.5.3"
+AGENT_VERSION = "1.5.4"
 API_BASE = "https://process-rx.vercel.app"
 DEFAULT_FAX_FOLDER = r"\\192.168.11.1\シェアード\fax"
 POLL_INTERVAL_SECONDS = 15  # 画面の設定・依頼を確認する間隔
@@ -63,8 +63,45 @@ def output_dir() -> Path:
     return APP_DIR / "合体済み"
 
 
+class ServerLogHandler(logging.Handler):
+    """ログを、画面(設定の下)で見られるよう、サーバーに送るために、いったんためておく"""
+
+    def __init__(self):
+        super().__init__(level=logging.INFO)
+        self.buffer = []
+
+    def emit(self, record):
+        try:
+            self.buffer.append({"t": int(record.created * 1000), "l": record.levelname[0], "m": record.getMessage()[:400]})
+            del self.buffer[:-400]  # 送れない時間が続いても、新しい400行だけ残す
+        except Exception:  # noqa: BLE001 ログの記録で止まらないように
+            pass
+
+
+server_log = ServerLogHandler()
+
+
+def flush_logs(config: dict) -> None:
+    """ためたログをサーバーに送る(送れなければ、次の機会にもう一度)"""
+    if not server_log.buffer:
+        return
+    batch = server_log.buffer[:200]
+    try:
+        res = requests.post(
+            f"{config['api_base']}/api/fax-agent",
+            json={"logs": batch},
+            headers={"x-fax-secret": config["secret"]},
+            timeout=15,
+        )
+        if res.status_code == 200:
+            del server_log.buffer[: len(batch)]
+    except requests.RequestException:
+        pass
+
+
 def setup_logging() -> None:
     logger.setLevel(logging.INFO)
+    logger.addHandler(server_log)
     fmt = logging.Formatter("%(asctime)s %(message)s", "%m/%d %H:%M:%S")
     console = logging.StreamHandler(sys.stdout)
     console.setFormatter(fmt)
@@ -776,6 +813,7 @@ def main() -> None:
         try:
             if time.time() - last_sync >= POLL_INTERVAL_SECONDS:
                 settings, command = fetch_server(config)
+                flush_logs(config)
                 last_sync = time.time()
             run_once(config, settings, state)
             if command:

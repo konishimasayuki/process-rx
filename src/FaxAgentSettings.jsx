@@ -13,6 +13,21 @@ export default function FaxAgentSettings() {
   const [heartbeat, setHeartbeat] = useState(null);
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
+  const [logs, setLogs] = useState(null);
+  const [onlyProblems, setOnlyProblems] = useState(false);
+
+  async function loadLogs() {
+    const res = await fetch("/api/fax-agent?logs=1&hours=12");
+    if (res.ok) setLogs((await res.json()).logs || []);
+  }
+
+  useEffect(() => {
+    if (!logOpen) return undefined;
+    loadLogs();
+    const timer = setInterval(loadLogs, 30000);
+    return () => clearInterval(timer);
+  }, [logOpen]);
 
   async function load() {
     const res = await fetch("/api/fax-agent");
@@ -89,6 +104,42 @@ export default function FaxAgentSettings() {
       )}
 
       <div style={styles.downloadBox}>
+        <button type="button" style={styles.logToggle} onClick={() => setLogOpen(!logOpen)}>
+          {logOpen ? "▼" : "▶"} 動作ログ(直近12時間)
+        </button>
+        {logOpen && (
+          <div>
+            <div style={styles.logBar}>
+              <label style={{ fontSize: "0.8rem", display: "flex", gap: "0.3rem", alignItems: "center" }}>
+                <input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} />
+                エラー・警告だけ
+              </label>
+              <button type="button" style={styles.logReload} onClick={loadLogs}>
+                更新
+              </button>
+            </div>
+            {logs === null ? (
+              <p style={styles.logEmpty}>読み込み中...</p>
+            ) : (
+              (() => {
+                const shown = logs.filter((x) => !onlyProblems || x.l !== "I").reverse();
+                if (shown.length === 0) return <p style={styles.logEmpty}>ログがありません(アプリを ver 1.5.4 以上にすると、ここに表示されます)</p>;
+                return (
+                  <div style={styles.logBox}>
+                    {shown.map((x, i) => (
+                      <div key={`${x.t}-${i}`} style={{ color: x.l === "E" || x.l === "C" ? "#dc2626" : x.l === "W" ? "#b45309" : "#374151" }}>
+                        <span style={{ color: "#9ca3af" }}>{new Date(x.t).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span> {x.m}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()
+            )}
+          </div>
+        )}
+      </div>
+
+      <div style={styles.downloadBox}>
         <a style={styles.downloadButton} href="/downloads/process-rx-agent.exe" download>
           アプリをダウンロード
         </a>
@@ -104,6 +155,11 @@ export default function FaxAgentSettings() {
 }
 
 const styles = {
+  logToggle: { border: "none", background: "none", fontSize: "0.9rem", fontWeight: 600, cursor: "pointer", padding: "0.2rem 0", color: "#111" },
+  logBar: { display: "flex", justifyContent: "space-between", alignItems: "center", margin: "0.4rem 0" },
+  logReload: { border: "1px solid #d1d5db", background: "#fff", borderRadius: "6px", fontSize: "0.8rem", padding: "0.25rem 0.7rem", cursor: "pointer" },
+  logBox: { maxHeight: "22rem", overflowY: "auto", background: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: "6px", padding: "0.5rem", fontSize: "0.72rem", lineHeight: 1.5, fontFamily: "ui-monospace, Menlo, Consolas, monospace", wordBreak: "break-all" },
+  logEmpty: { fontSize: "0.8rem", color: "#6b7280" },
   section: {
     background: "#fff",
     borderRadius: "10px",

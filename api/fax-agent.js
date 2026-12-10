@@ -50,6 +50,20 @@ export default async function handler(req, res) {
     return;
   }
 
+  if (isAgent && req.method === "POST" && Array.isArray(req.body?.logs)) {
+    // アプリの動作ログ(画面の設定の下で見られるように、直近のぶんだけ残す)
+    const lines = req.body.logs
+      .slice(0, 200)
+      .map((x) => ({ t: Number(x?.t) || Date.now(), l: ["I", "W", "E", "C"].includes(x?.l) ? x.l : "I", m: String(x?.m ?? "").slice(0, 400) }));
+    if (lines.length) {
+      await redis.rpush("fax_agent:logs", ...lines.map((x) => JSON.stringify(x)));
+      await redis.ltrim("fax_agent:logs", -3000, -1);
+      await redis.expire("fax_agent:logs", 60 * 60 * 24 * 3);
+    }
+    res.status(200).json({ status: "ok", saved: lines.length });
+    return;
+  }
+
   if (isAgent && req.method === "POST") {
     const { command_id, status, progress, result } = req.body || {};
     const command = parse(await redis.get("fax_agent:command"));
@@ -75,6 +89,15 @@ export default async function handler(req, res) {
   const session = await getSession(req);
   if (!session) {
     res.status(401).json({ error: "ログインが必要です" });
+    return;
+  }
+
+  if (req.method === "GET" && req.query?.logs) {
+    const hours = Math.min(48, Math.max(1, Number(req.query.hours) || 12));
+    const since = Date.now() - hours * 3600 * 1000;
+    const raw = await redis.lrange("fax_agent:logs", -1500, -1);
+    const logs = raw.map(parse).filter((x) => x && x.t >= since);
+    res.status(200).json({ logs, hours });
     return;
   }
 
