@@ -30,7 +30,7 @@ from pathlib import Path
 import requests
 
 APP_TITLE = "process-rx FAX取込"
-AGENT_VERSION = "1.6.1"
+AGENT_VERSION = "1.6.2"
 API_BASE = "https://process-rx.vercel.app"
 DEFAULT_FAX_FOLDER = r"\\192.168.11.1\シェアード\fax"
 POLL_INTERVAL_SECONDS = 15  # 画面の設定・依頼を確認する間隔
@@ -381,7 +381,7 @@ def fetch_server(config: dict):
 # ---------- 自動更新 ----------
 
 UPDATE_CHECK_SECONDS = 600  # 新しい版があるか確認する間隔
-_last_update_check = 0.0
+_last_update_check = time.time()  # 起動直後は確認せず、10分後から確認する
 
 
 def parse_version(text: str):
@@ -400,6 +400,12 @@ def check_update(config: dict, settings: dict) -> None:
         info = requests.get(f"{config['api_base']}/downloads/agent-version.json", timeout=20).json()
         if parse_version(info["version"]) <= parse_version(AGENT_VERSION):
             return
+        failed_file = Path(sys.executable).resolve().with_name("process-rx-update.failed")
+        try:
+            if failed_file.read_text(encoding="utf-8").strip() == str(info["version"]):
+                return  # この版は前に入れ替えに失敗したので、もう試さない(新しい版が出るまで)
+        except OSError:
+            pass
         logger.info("新しい版(ver %s)があります。ダウンロードして更新します(今: ver %s)", info["version"], AGENT_VERSION)
         current = Path(sys.executable).resolve()
         new_path = current.with_name("process-rx-agent.new.exe")
@@ -418,20 +424,48 @@ def check_update(config: dict, settings: dict) -> None:
             new_path.unlink(missing_ok=True)
             return
         bat = current.with_name("process-rx-update.bat")
+        ok_flag = current.with_name("process-rx-agent.ok")
+        failed_file = current.with_name("process-rx-update.failed")
+        log_file = current.with_name("process-rx-update.log")
+        exe_name = current.name
+        version = str(info["version"])
         content = (
             "@echo off\r\n"
+            f'set LOG="{log_file}"\r\n'
             "set n=0\r\n"
+            "echo %date% %time% 入れ替えを開始 >> %LOG%\r\n"
             "ping -n 4 127.0.0.1 >nul\r\n"
             ":wait\r\n"
             f'move /y "{current}" "{old_path}" >nul 2>&1\r\n'
             "if not errorlevel 1 goto done\r\n"
             "set /a n+=1\r\n"
-            "if %n% gtr 30 exit /b 1\r\n"
+            "if %n% gtr 30 (echo %date% %time% 古い版を退避できず中止 >> %LOG% & exit /b 1)\r\n"
             "ping -n 3 127.0.0.1 >nul\r\n"
             "goto wait\r\n"
             ":done\r\n"
             f'move /y "{new_path}" "{current}" >nul\r\n'
+            f'del "{ok_flag}" >nul 2>&1\r\n'
+            "echo %date% %time% 新しい版を起動 >> %LOG%\r\n"
             f'start "" "{current}"\r\n'
+            "set m=0\r\n"
+            ":check\r\n"
+            f'if exist "{ok_flag}" goto ok\r\n'
+            "set /a m+=1\r\n"
+            "if %m% gtr 30 goto rollback\r\n"
+            "ping -n 3 127.0.0.1 >nul\r\n"
+            "goto check\r\n"
+            ":ok\r\n"
+            "echo %date% %time% 新しい版が動き出しました >> %LOG%\r\n"
+            "exit /b 0\r\n"
+            ":rollback\r\n"
+            "echo %date% %time% 新しい版が60秒以内に動かなかったため古い版に戻します >> %LOG%\r\n"
+            f'taskkill /f /im "{exe_name}" >nul 2>&1\r\n'
+            "ping -n 3 127.0.0.1 >nul\r\n"
+            f'move /y "{current}" "{current.with_name("process-rx-agent.failed.exe")}" >nul 2>&1\r\n'
+            f'move /y "{old_path}" "{current}" >nul\r\n'
+            f'>"{failed_file}" echo {version}\r\n'
+            f'start "" "{current}"\r\n'
+            "echo %date% %time% 古い版を起動しました >> %LOG%\r\n"
             "exit /b 0\r\n"
         )
         try:
@@ -902,6 +936,17 @@ def main() -> None:
 
     state = load_state() or {"files": set(), "printed": set(), "attempts": {}, "folder": None}
     logger.info("起動しました(ver %s)。※この画面は閉じないでください(最小化はOK)", AGENT_VERSION)
+    if getattr(sys, "frozen", False) and os.name == "nt":
+        exe_dir = Path(sys.executable).resolve().parent
+        try:
+            update_log = exe_dir / "process-rx-update.log"
+            if update_log.exists():
+                for line in update_log.read_text(encoding="cp932", errors="replace").splitlines()[-20:]:
+                    logger.info("[更新の記録] %s", line.strip())
+                update_log.unlink(missing_ok=True)
+            (exe_dir / "process-rx-agent.ok").write_text(AGENT_VERSION, encoding="utf-8")
+        except OSError as err:
+            logger.warning("更新の記録を処理できませんでした: %s", err)
 
     settings, command = fetch_server(config)
     last_sync = time.time()
