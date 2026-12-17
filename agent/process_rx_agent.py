@@ -30,7 +30,7 @@ from pathlib import Path
 import requests
 
 APP_TITLE = "process-rx FAX取込"
-AGENT_VERSION = "1.6.0"
+AGENT_VERSION = "1.6.1"
 API_BASE = "https://process-rx.vercel.app"
 DEFAULT_FAX_FOLDER = r"\\192.168.11.1\シェアード\fax"
 POLL_INTERVAL_SECONDS = 15  # 画面の設定・依頼を確認する間隔
@@ -782,12 +782,37 @@ def handle_print_command(command: dict, config: dict, settings: dict, state: dic
     logger.info("印刷が終わりました: %d件成功 / %d件失敗", result["printed"], result["failed"])
 
 
+def handle_audit_command(command: dict, config: dict, settings: dict, state: dict) -> None:
+    """画面の「フォルダ照合」ボタンからの依頼。FAXフォルダの直近のPDFを、取り込み済みか調べて報告する(取り込みや印刷はしない)"""
+    cid = command["id"]
+    hours = max(1, min(72, int(command.get("hours") or 24)))
+    report_command(config, cid, "running", progress="フォルダを確認中")
+    try:
+        pdfs = list_pdfs(settings["fax_folder"])
+    except OSError as err:
+        report_command(config, cid, "failed", result={"error": f"FAXフォルダを開けません: {err}"})
+        return
+    since = time.time() - hours * 3600
+    recent = [item for item in pdfs if item[2] >= since]
+    files = [
+        {"n": name, "t": datetime.fromtimestamp(mtime).strftime("%m/%d %H:%M:%S"), "h": name in state["files"]}
+        for name, _, mtime, _ in recent
+    ]
+    unhandled = sum(1 for x in files if not x["h"])
+    logger.info("画面からの依頼: フォルダ照合 直近%d時間 %d件(未取込%d件)", hours, len(files), unhandled)
+    result = {"hours": hours, "total": len(files), "unhandled": unhandled, "files": files[-300:]}
+    report_command(config, cid, "done", result=result)
+
+
 def handle_command(command: dict, config: dict, settings: dict, state: dict) -> None:
     """画面からの依頼を実行する。
     - import_existing: フォルダにある既存FAXの取込。新しい順に指定件数を取り込み(古い順にアップロード)、印刷や保存はしない
     - print: 画面で選んだFAXを印刷する"""
     if command.get("type") == "print":
         handle_print_command(command, config, settings, state)
+        return
+    if command.get("type") == "audit":
+        handle_audit_command(command, config, settings, state)
         return
     if command.get("type") != "import_existing":
         return

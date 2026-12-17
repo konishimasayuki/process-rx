@@ -17,6 +17,39 @@ export default function FaxAgentSettings() {
   const [logs, setLogs] = useState(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
   const [copied, setCopied] = useState("");
+  const [audit, setAudit] = useState(null); // { id, status, result, error }
+  const [auditAll, setAuditAll] = useState(false);
+
+  async function startAudit() {
+    setAudit({ status: "pending" });
+    const res = await fetch("/api/fax-agent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ command: "audit", hours: 24 }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setAudit({ status: "failed", error: data.error || "依頼に失敗しました" });
+      return;
+    }
+    setAudit({ id: data.command.id, status: "pending" });
+  }
+
+  useEffect(() => {
+    if (!audit || !audit.id || !["pending", "running"].includes(audit.status)) return undefined;
+    const started = Date.now();
+    const timer = setInterval(async () => {
+      const res = await fetch("/api/fax-agent");
+      if (!res.ok) return;
+      const c = (await res.json()).command;
+      if (c && c.id === audit.id) {
+        if (c.status === "done") setAudit({ id: c.id, status: "done", result: c.result });
+        else if (c.status === "failed") setAudit({ id: c.id, status: "failed", error: c.result?.error || "失敗しました" });
+      }
+      if (Date.now() - started > 90000) setAudit({ id: audit.id, status: "failed", error: "薬局PCから返事がありません(アプリが動いているか確認してください)" });
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [audit]);
 
   async function loadLogs() {
     const res = await fetch("/api/fax-agent?logs=1&hours=12");
@@ -136,6 +169,37 @@ export default function FaxAgentSettings() {
           </button>
         </form>
       )}
+
+      <div style={styles.downloadBox}>
+        <button type="button" style={styles.logReload} onClick={startAudit} disabled={audit && ["pending", "running"].includes(audit.status)}>
+          FAXフォルダを照合する(直近24時間)
+        </button>
+        {audit && ["pending", "running"].includes(audit.status) && <p style={styles.logEmpty}>薬局PCに確認中...(15秒ほどかかります)</p>}
+        {audit && audit.status === "failed" && <p style={{ ...styles.logEmpty, color: "#dc2626" }}>{audit.error}</p>}
+        {audit && audit.status === "done" && audit.result && (
+          <div>
+            <p style={{ fontSize: "0.85rem", margin: "0.5rem 0", color: audit.result.unhandled ? "#dc2626" : "#047857", fontWeight: 600 }}>
+              フォルダのFAX {audit.result.total}件 / 未取込 {audit.result.unhandled}件
+            </p>
+            <label style={{ fontSize: "0.8rem", display: "flex", gap: "0.3rem", alignItems: "center", marginBottom: "0.3rem" }}>
+              <input type="checkbox" checked={auditAll} onChange={(e) => setAuditAll(e.target.checked)} />
+              取込済みも表示
+            </label>
+            <div style={styles.logBox}>
+              {audit.result.files
+                .filter((x) => auditAll || !x.h)
+                .slice()
+                .reverse()
+                .map((x) => (
+                  <div key={x.n} style={{ color: x.h ? "#374151" : "#dc2626" }}>
+                    {x.h ? "○" : "×未取込"} {x.t} {x.n}
+                  </div>
+                ))}
+              {!auditAll && audit.result.unhandled === 0 && <div>未取込のFAXはありません</div>}
+            </div>
+          </div>
+        )}
+      </div>
 
       <div style={styles.downloadBox}>
         <button type="button" style={styles.logToggle} onClick={() => setLogOpen(!logOpen)}>
